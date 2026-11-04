@@ -57,6 +57,17 @@ workspaces, settings and layout click state in Herdr's config folder.
 
 ## Clean layout and workspace management
 
+The clean layout shows **Attention** above **Workspaces** when agents are pinned
+or need attention. Working, Idle and Recently closed start collapsed. Pinned
+agents come first; the count includes only agents that need you or have unread output. Files and
+Changes have direct buttons. **Panels** holds Agents, Git History and GitHub,
+including an option to open a tool beside a terminal. Right-click a pane for
+its actions; split panes also offer **Move to new tab**.
+
+The sidebar hides when an open inspector leaves too little terminal space. It
+returns when space permits only if it hid automatically. An explicit sidebar
+choice takes precedence. The header keeps an Attention button while it is hidden.
+
 Open the workspace picker from **Workspaces** or Cmd+Shift+, then choose
 **Manage workspaces…**. The manager adds local folders through the system picker
 and paths on connected machines. Remote paths are checked on their saved

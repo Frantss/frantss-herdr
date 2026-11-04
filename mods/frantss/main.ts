@@ -3136,6 +3136,46 @@ export default class Frantss extends View {
     );
   }
 
+  // A split pane's clean header: its icon, name and state, with a 2px accent edge while focused.
+  // Its actions are in its menu (right-click here or in the terminal) and the keys.
+  cleanPane(t: Theme) {
+    const pane = panes().find((p) => p.pane === props().pane);
+    return v_flex()
+      .size_full()
+      .when(Boolean(pane), (e) =>
+        e.on_mouse_down("right", () =>
+          cleanMenu("pane", { pane: pane.pane, terminal: pane.terminal }),
+        ),
+      )
+      .child(
+        div()
+          .flex_none()
+          .h(2)
+          .w_full()
+          .when(Boolean(pane?.focused), (e) => e.bg(t.accent)),
+      )
+      .child(
+        h_flex()
+          .flex_1()
+          .min_h(0)
+          .px(10)
+          .gap(6)
+          .items_center()
+          .text_size(11)
+          .child(icon(t, pane?.program, 13) ?? div())
+          .child(
+            div()
+              .min_w(0)
+              .truncate()
+              .text_color(pane?.focused ? t.foreground : t.muted)
+              .child(paneName(pane)),
+          )
+          .when(Boolean(pane?.status) && pane.status !== "idle", (e) =>
+            e.child(stateTag(t, pane.status)),
+          ),
+      );
+  }
+
   // Subscription quota, pinned above the footer. Closed, its header shows each subscription's most used
   // window; tooltips don't show in this layout, so details stay in visible text.
   subscriptions(t: Theme, now: number) {
@@ -3456,7 +3496,7 @@ export default class Frantss extends View {
     const role = currentProps?.role;
     this.railRole = role === "rail";
     const clean = currentProps?.variant === "clean";
-    if (role === "pane") return this.pane(t);
+    if (role === "pane") return clean ? this.cleanPane(t) : this.pane(t);
     const snapshot = workspaceSnapshot();
     if (role === "top") {
       const space = snapshot.spaces.find((s) => s.active);
