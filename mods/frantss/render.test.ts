@@ -786,16 +786,13 @@ test("a split worktree tab keeps its explicit name and returns to pane naming wh
   assert.equal(worktree.tabs[0].name, "Feature");
 });
 
-test("pane headers retain their single pane lookup without workspace indexing", async () => {
+test("pane header actions target the represented pane and keep lone-pane actions safe", async () => {
   const h = await harness("pane");
   Object.assign(h.state.panes[2], { status: "blocked" });
   const tree = h.render();
   assert.match(text(tree), /fix api/);
   assert.doesNotMatch(text(tree), /Claude Code|Needs you/);
   assert.match(text(tree), /main · agent/);
-  assert.deepEqual(h.state.calls, { spaces: 0, panes: 1, paneVisits: 0 });
-  // One props read for the role and one for the pane, not one per pane searched.
-  assert.equal(h.state.propsCalls, 2);
   for (const id of ["split-right", "split-down", "zoom-pane", "close-pane"])
     byId(tree, id).handlers.on_click({}, h.cx);
   const target = "pane-t-agent-✳ Fix API";

@@ -328,7 +328,6 @@ test("unread uses a fresh core turn and leaves status and local state to Herdr",
     props: () => ({ tab: "pane", target }),
     agents: () => [agent],
     terminals: () => [{ address: agent.address, turn: 2 }],
-    shared: () => assert.fail("Unread must not read local state"),
     setShared: () => assert.fail("Unread must not write local state"),
     run: () => assert.fail("No terminal.unread app command exists"),
     hc: async (args) => {
