@@ -127,6 +127,8 @@ async function harness(role = "rail") {
     onWorktreeStatus: async (_path: string) => {},
     storage: new Map<string, string>(),
     theme: {} as Record<string, string>,
+    variant: undefined as string | undefined,
+    layout: null as unknown,
   };
   function element(kind = "div", source?) {
     const node: any = {
@@ -209,13 +211,16 @@ async function harness(role = "rail") {
         });
       },
       agents: () => state.agents,
+      layout: () => state.layout,
+      focused: () => null,
+      home: () => "/home",
       machines: () => [
         { name: null, layout: "ready" },
         { name: "build", layout: "ready" },
       ],
       props: () => {
         state.propsCalls++;
-        return { role: state.role, pane: state.pane };
+        return { role: state.role, pane: state.pane, variant: state.variant };
       },
       theme: () => state.theme,
       settings: () => ({}),
@@ -2340,4 +2345,59 @@ test("settled tabs fold without stopping terminals, restore explicitly, and retu
     assert.ok(byId(h.render(), "tab-t-named"));
     assert.equal(byId(h.render(), "settled-primary"), null);
   }
+});
+
+test("clean navigation includes hidden agents while the rail filters them and temporarily shows a visited workspace", async () => {
+  const h = await harness();
+  h.state.variant = "clean";
+  h.state.theme = { background: "#111111" };
+  const outside = h.state.spaces.find((s) => s.id === "outside");
+  const primary = h.state.spaces.find((s) => s.id === "primary");
+  const program = { key: "claude", name: "Claude Code", agent: true };
+  h.state.agents = [
+    {
+      address: "t-hidden",
+      tab: "t-outside",
+      pane: "p-hidden",
+      space: "outside",
+      space_name: "outside",
+      status: "blocked",
+      pinned: false,
+      focused: false,
+      program,
+      title: "hidden",
+    },
+    {
+      address: "t-shown",
+      tab: "t-agent",
+      pane: "p-shown",
+      space: "primary",
+      space_name: "primary",
+      status: "done",
+      pinned: false,
+      focused: false,
+      program,
+      title: "shown",
+    },
+  ];
+  const hidden = [{ key: key("/outside"), places: [key("/outside")] }];
+  h.state.shared.set("frantss.clean.hiddenWorkspaces", hidden);
+  h.state.role = "top";
+  h.render();
+  assert.deepEqual(plain(h.state.agentOrder), ["t-hidden", "t-shown"]);
+  h.state.role = "rail";
+  let tree = h.render();
+  const attention = byId(tree, "frantss-clean-attention");
+  assert.ok(byId(attention, "agent-t-shown"));
+  assert.equal(byId(tree, "agent-t-hidden"), null);
+  assert.equal(byId(tree, `group-${key("/outside")}`), null);
+  assert.equal(text(byId(tree, "clean-hidden-attention")), "1 hidden");
+  const count = text(byId(tree, "clean-choose-workspaces"));
+  primary.active = false;
+  outside.active = true;
+  tree = h.render();
+  assert.match(text(byId(tree, `group-${key("/outside")}`)), /Hidden/);
+  assert.equal(byId(tree, "agent-t-hidden"), null);
+  assert.equal(text(byId(tree, "clean-choose-workspaces")), count);
+  assert.deepEqual(plain(h.state.shared.get("frantss.clean.hiddenWorkspaces")), plain(hidden));
 });

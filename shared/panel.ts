@@ -7,6 +7,7 @@ export interface LayoutNode {
   id?: string;
   children?: LayoutNode[];
   hidden?: boolean;
+  size?: { px?: number };
   active?: string;
 }
 

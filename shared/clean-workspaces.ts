@@ -1,5 +1,5 @@
 import type { AgentInfo } from "herdr";
-import { agents, panes, run, shared, setShared, spaces } from "herdr";
+import { agents, openOverlay, panes, run, shared, setShared, spaces } from "herdr";
 import { savedWorkspaces } from "./workspaces.ts";
 
 export type CleanWorkspace = {
@@ -319,6 +319,30 @@ export function openCleanWorkspace(workspace: CleanWorkspace): void {
   const space = existing.find((entry) => entry.active) ?? existing[0];
   if (space) run("space.select", { id: space.id });
   else run("space.new", { folder: workspace.folder, machine: workspace.machine ?? "" });
+}
+
+export function openCleanManager(
+  options: { key?: string; page?: "overview" | "appearance" | "add" | "clone" } = {},
+): void {
+  openOverlay({
+    mod: "frantss-manager",
+    kind: "window",
+    key: "frantss.clean.manager",
+    frame: "none",
+    width: 0.94,
+    height: 0.88,
+    props: options,
+  });
+}
+
+export function openCleanPicker(): void {
+  openOverlay({
+    mod: "frantss-menu",
+    kind: "popup",
+    width: 380,
+    height: 440,
+    props: { variant: "clean", tab: "workspaces" },
+  });
 }
 
 export function relocateCleanWorkspace(key: string, located: CleanWorkspace): void {

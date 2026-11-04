@@ -3,5 +3,15 @@
     "f2": "frantss-toolbar.rename",
     "shift-f2": "frantss-toolbar.rename-space",
     "cmd-w": "frantss-toolbar.close-tab"
+  },
+  "layout:frantss-clean": {
+    "f2": "frantss-toolbar.rename",
+    "shift-f2": "frantss-toolbar.rename-space",
+    "cmd-w": "frantss-toolbar.close-tab",
+    "cmd-shift-b": "frantss-toolbar.toggle-rail",
+    "cmd-shift-,": "frantss-toolbar.workspaces"
+  },
+  "mod:frantss-manager": {
+    "cmd-w": "frantss-manager.close"
   }
 }

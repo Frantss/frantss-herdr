@@ -1,4 +1,4 @@
-import type { AsyncContext, FocusHandle } from "gpui-kit";
+import type { AsyncContext, Element, FocusHandle } from "gpui-kit";
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, nextCommand, props, run, theme } from "herdr";
@@ -10,6 +10,13 @@ type RemovalProps = {
   paths?: string[];
   skipped?: { path: string; reason: string }[];
   command: { name: string };
+  // After confirming, wait for the controller's outcome (`result:` with `done`) until closed.
+  stay?: boolean;
+};
+type Outcome = {
+  removed: string[];
+  skipped: { path: string; reason: string }[];
+  error: string | null;
 };
 
 export default class WorktreeRemoval extends View {
@@ -17,7 +24,10 @@ export default class WorktreeRemoval extends View {
   declare listFocus: FocusHandle;
   declare cancelFocus: FocusHandle;
   declare removeFocus: FocusHandle;
+  declare doneFocus: FocusHandle;
   finished = false;
+  removing = false;
+  outcome: Outcome | null = null;
   paths: string[] | null = null;
   skipped: { path: string; reason: string }[] = [];
   error: string | null = null;
@@ -27,6 +37,7 @@ export default class WorktreeRemoval extends View {
     this.listFocus = cx.focus_handle();
     this.cancelFocus = cx.focus_handle();
     this.removeFocus = cx.focus_handle();
+    this.doneFocus = cx.focus_handle();
     this.cancelFocus.focus();
     const p = (props() ?? {}) as RemovalProps;
     this.paths = p.token ? null : (p.paths ?? []);
@@ -37,17 +48,30 @@ export default class WorktreeRemoval extends View {
         run(`frantss.inspect-worktrees:${p.token}`);
         for (;;) {
           const command = await next;
-          if (this.receive(command)) cx.notify();
+          if (this.receive(command)) {
+            if (this.outcome) this.doneFocus.focus();
+            cx.notify();
+          }
           next = nextCommand();
         }
       });
   }
 
   receive(command: string): boolean {
-    if (this.finished || !command.startsWith("result:")) return false;
+    if ((this.finished && !this.removing) || !command.startsWith("result:")) return false;
     try {
       const result = JSON.parse(decodeURIComponent(command.slice("result:".length)));
       if (!result.token || result.token !== props()?.token) return false;
+      if (this.removing !== Boolean(result.done)) return false;
+      if (this.removing) {
+        this.removing = false;
+        this.outcome = {
+          removed: result.removed ?? [],
+          skipped: result.skipped ?? [],
+          error: result.error ?? null,
+        };
+        return true;
+      }
       this.paths = result.paths ?? [];
       this.skipped = result.skipped ?? [];
       this.error = result.error ?? null;
@@ -61,9 +85,20 @@ export default class WorktreeRemoval extends View {
     if (this.finished || (remove && (!this.paths?.length || this.error))) return;
     this.finished = true;
     const p = props() as RemovalProps;
+    if (remove && p.stay) {
+      this.removing = true;
+      this.dialogFocus.focus();
+      run(p.command.name);
+      return;
+    }
     closeOverlay(p.overlay);
     if (remove) run(p.command.name);
     else if (p.token) run(`frantss.cancel-worktrees:${p.token}`);
+  }
+
+  // Closes a dialog that is removing or showing its outcome; removal goes on without it.
+  dismiss() {
+    closeOverlay((props() as RemovalProps).overlay);
   }
 
   close() {
@@ -71,6 +106,109 @@ export default class WorktreeRemoval extends View {
     this.finished = true;
     const token = props()?.token;
     if (token) run(`frantss.cancel-worktrees:${token}`);
+  }
+
+  // While the confirmed removal runs, then what it removed and what its recheck kept, with reasons.
+  outcomeView(t: Record<string, `#${string}`>, row: (path: string, reason?: string) => Element) {
+    const outcome = this.outcome;
+    const removed = outcome?.removed ?? [];
+    const skipped = outcome?.skipped ?? [];
+    const title = !outcome
+      ? "Removing worktrees…"
+      : outcome.error
+        ? "Could not remove worktrees"
+        : "Worktree removal finished";
+    const section = (heading: string, rows: Element[], empty: string) =>
+      v_flex()
+        .min_w(0)
+        .child(div().font_semibold().child(heading))
+        .when(!rows.length, (e) => e.child(div().py(10).text_color(t.muted).child(empty)))
+        .children(rows);
+    return v_flex()
+      .id("worktree-removal-dialog")
+      .role("alert_dialog")
+      .accessibility_label(title)
+      .track_focus(this.dialogFocus)
+      .on_key_down((event, cx) => {
+        if (event.key === "escape") this.dismiss();
+        else if (event.key === "tab")
+          (this.listFocus.is_focused() ? this.doneFocus : this.listFocus).focus();
+        else if ((event.key === "enter" || event.key === "space") && this.doneFocus.is_focused())
+          this.dismiss();
+        else return;
+        cx.stop_propagation();
+      })
+      .size_full()
+      .min_h(0)
+      .p(24)
+      .gap(18)
+      .bg(t.popover)
+      .text_color(t.foreground)
+      .text_size(13)
+      .child(div().flex_none().text_size(18).font_semibold().child(title))
+      .child(
+        v_flex()
+          .id("worktree-removal-outcome")
+          .flex_1()
+          .min_h(0)
+          .min_w(0)
+          .overflow_y_scrollbar()
+          .tab_index(0)
+          .track_focus(this.listFocus)
+          .accessibility_label("Removed and skipped worktrees")
+          .focus((e) => e.border_1().border_color(t.accent))
+          .gap(20)
+          .when(!outcome, (e) =>
+            e.child(
+              v_flex()
+                .min_w(0)
+                .child(
+                  div()
+                    .role("status")
+                    .text_color(t.muted)
+                    .child(
+                      "Each checkout is checked again, then removed. This continues if you close this dialog.",
+                    ),
+                )
+                .children((this.paths ?? []).map((path) => row(path))),
+            ),
+          )
+          .when(Boolean(outcome?.error), (e) =>
+            e.child(
+              div()
+                .role("alert")
+                .child(outcome.error.replace(/^Error:\s*/, "")),
+            ),
+          )
+          .when(Boolean(outcome) && !outcome.error, (e) =>
+            e
+              .child(
+                section(
+                  `Removed (${removed.length})`,
+                  removed.map((path) => row(path, "Checkout folder deleted. Git branch kept.")),
+                  "No worktrees were removed.",
+                ),
+              )
+              .child(
+                section(
+                  `Skipped (${skipped.length})`,
+                  skipped.map((item) => row(item.path, item.reason)),
+                  "No worktrees were skipped.",
+                ),
+              ),
+          ),
+      )
+      .child(
+        h_flex()
+          .flex_none()
+          .justify_end()
+          .child(
+            button("done-removal", outcome ? "Done" : "Close", () => this.dismiss(), {
+              size: "regular",
+              variant: outcome ? "primary" : "secondary",
+            }).track_focus(this.doneFocus),
+          ),
+      );
   }
 
   render() {
@@ -107,6 +245,7 @@ export default class WorktreeRemoval extends View {
           ),
         );
     };
+    if (this.removing || this.outcome) return this.outcomeView(t, row);
     return v_flex()
       .id("worktree-removal-dialog")
       .role("alert_dialog")

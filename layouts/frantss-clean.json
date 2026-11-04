@@ -1,0 +1,187 @@
+{
+  "id": "frantss-clean",
+  "type": "row",
+  "terminal_menu": "frantss-menu",
+  "titlebar": "none",
+  "traffic_lights": [16, 20],
+  "background": "canvas",
+  "font": "Geist Mono",
+  "font_size": 13,
+  "ui_font": "Geist",
+  "terminal_padding": [16, 12],
+  "terminal_opacity": 1,
+  "preview": "mods/frantss/clean-preview.svg",
+  "children": [
+    {
+      "id": "clean-root",
+      "type": "column",
+      "children": [
+        {
+          "id": "clean-header",
+          "type": "row",
+          "children": [
+            {
+              "id": "clean-top",
+              "type": "block",
+              "content": {
+                "mod": "frantss",
+                "props": {
+                  "role": "top",
+                  "variant": "clean",
+                  "toolbarWidth": 420
+                }
+              },
+              "window_drag": true
+            },
+            {
+              "id": "clean-toolbar",
+              "type": "block",
+              "content": {
+                "mod": "frantss-toolbar",
+                "props": {
+                  "variant": "clean"
+                }
+              },
+              "size": {
+                "px": 420
+              },
+              "window_drag": true
+            }
+          ],
+          "size": {
+            "px": 40
+          },
+          "resizable": false
+        },
+        {
+          "id": "clean-body",
+          "type": "row",
+          "children": [
+            {
+              "id": "clean-rail",
+              "type": "block",
+              "content": {
+                "mod": "frantss",
+                "props": {
+                  "role": "rail",
+                  "variant": "clean"
+                }
+              },
+              "size": {
+                "px": 260
+              },
+              "min": 200,
+              "max": 400
+            },
+            {
+              "id": "clean-work",
+              "type": "column",
+              "children": [
+                {
+                  "id": "clean-work-body",
+                  "type": "row",
+                  "children": [
+                    {
+                      "id": "clean-main",
+                      "type": "block",
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "header": {
+                            "content": {
+                              "mod": "frantss",
+                              "props": {
+                                "role": "pane",
+                                "variant": "clean"
+                              }
+                            },
+                            "reveal": "always",
+                            "height": 28,
+                            "position": "top"
+                          },
+                          "border": {
+                            "width": 1,
+                            "color": "border"
+                          },
+                          "radius": 6,
+                          "background": "background",
+                          "gap": 12,
+                          "lone": false
+                        }
+                      },
+                      "min": 320
+                    },
+                    {
+                      "id": "panel",
+                      "type": "stack",
+                      "children": [
+                        {
+                          "id": "files",
+                          "type": "block",
+                          "content": {
+                            "mod": "frantss-files"
+                          }
+                        },
+                        {
+                          "id": "changes",
+                          "type": "block",
+                          "content": {
+                            "mod": "frantss-changes"
+                          }
+                        },
+                        {
+                          "id": "agent-graph",
+                          "type": "block",
+                          "content": {
+                            "mod": "agent-graph"
+                          }
+                        },
+                        {
+                          "id": "git-history",
+                          "type": "block",
+                          "content": {
+                            "mod": "git-history"
+                          }
+                        },
+                        {
+                          "id": "github",
+                          "type": "block",
+                          "content": {
+                            "mod": "github"
+                          }
+                        }
+                      ],
+                      "active": "files",
+                      "size": {
+                        "px": 300
+                      },
+                      "min": 280,
+                      "max": 900,
+                      "hidden": true
+                    }
+                  ],
+                  "padding": 12,
+                  "gap": 12
+                }
+              ],
+              "resizable": false
+            }
+          ],
+          "divider": {
+            "width": 1,
+            "color": "border"
+          }
+        }
+      ],
+      "resizable": false
+    }
+  ],
+  "theme": {
+    "light": "frantss-clean-light",
+    "dark": "frantss-clean-dark"
+  },
+  "divider": {
+    "width": 1,
+    "color": "border"
+  }
+}

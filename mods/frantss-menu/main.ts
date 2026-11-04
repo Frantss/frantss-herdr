@@ -30,6 +30,9 @@ import {
   panes,
   exec,
 } from "herdr";
+import { shared } from "herdr";
+import { CleanMenu, isCleanMenu } from "./clean-menu.ts";
+import { cleanWorkspaces, setWorkspaceHidden, workspaceHidden } from "./clean-workspaces.ts";
 import { closeTab } from "./close-tab.ts";
 import { hcOrToast } from "./agent-hc.ts";
 import { confirmForgetHistory, openAgentTab } from "./closed-agent-actions.ts";
@@ -81,9 +84,10 @@ type MenuTarget = {
   spaceName?: string;
   checkout?: "main" | "linked" | null;
   app?: string | null;
+  workspace?: string;
 };
 type Checkout = "main" | "linked" | null;
-type MenuProps = { tab?: string; target?: MenuTarget; overlay?: string };
+type MenuProps = { tab?: string; target?: MenuTarget; overlay?: string; variant?: string };
 type MenuArgs = Partial<
   Record<
     | "terminal"
@@ -178,6 +182,7 @@ const itemKey = (it: MenuItem) => `${it[1]}:${it[0]}`;
 export function items(p: MenuProps, git: Checkout): MenuItem[] {
   p = p ?? {};
   const tg = p.target ?? {};
+  const clean = p.variant === "clean" || shared("layout") === "frantss-clean";
   switch (p.tab) {
     case "closed":
       return [
@@ -204,6 +209,12 @@ export function items(p: MenuProps, git: Checkout): MenuItem[] {
       const tab = space?.tabs.find((tab) => tab.id === pane.tab);
       const tabPanes = tab ? panes().filter((p) => p.tab === tab.id) : [];
       return [
+        ...(tg.workspace &&
+        cleanWorkspaces().some(
+          (workspace) => workspace.key === tg.workspace && workspaceHidden(workspace),
+        )
+          ? [["Show workspace in rail", "clean-show-workspace", { id: tg.workspace }]]
+          : []),
         ...(agent ? agentItems(term.address, term.cwd ?? "") : []),
         ...(pane ? [["Rename pane", "rename-pane", { pane: pane.pane }]] : []),
         ...(tab ? [renameItem("tab", tab.id, tabName(tab, tabPanes, space), "Rename tab")] : []),
@@ -212,6 +223,9 @@ export function items(p: MenuProps, git: Checkout): MenuItem[] {
         ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
         ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
         ["Zoom", "pane.zoom", { pane: tg.pane }],
+        ...(clean && pane?.terminal && tabPanes.length > 1
+          ? [["Move to new tab", `frantss.move-pane:${encodeURIComponent(pane.pane)}`, {}]]
+          : []),
         ...(term
           ? [
               toProgram
@@ -301,6 +315,7 @@ const AGENT_ICONS: Record<string, string> = {
 };
 
 function menuIcon(command: string, args: MenuArgs) {
+  if (command.startsWith("frantss.move-pane:")) return "mods/frantss/move-to-tab.svg";
   if (command === "terminal.pin")
     return `mods/workspace-chrome/${args.pinned ? "pin" : "pin-off"}.svg`;
   if (command === "pane.split" && args.direction === "down") return "mods/frantss/split-down.svg";
@@ -344,6 +359,7 @@ const MENU_NAMES: Record<string, string> = {
 };
 
 export default class Menu extends View {
+  clean: CleanMenu | null = null;
   // The selected item's key (itemKey), so a list that grows when git answers keeps it.
   declare selected: string | null;
   declare git: Checkout;
@@ -351,6 +367,10 @@ export default class Menu extends View {
   declare input: InputState;
   declare scroll: ScrollHandle;
   init(_props: unknown, cx: AsyncContext) {
+    if (isCleanMenu(props())) {
+      this.clean = new CleanMenu(cx);
+      return;
+    }
     this.selected = null;
     this.git = null;
     this.handle = cx.focus_handle();
@@ -382,6 +402,7 @@ export default class Menu extends View {
   }
 
   async close() {
+    this.clean?.close();
     this.scroll?.release();
   }
 
@@ -390,7 +411,10 @@ export default class Menu extends View {
     if (!it || !choosable(it)) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "copy") cx.write_to_clipboard(it[2].text);
-    else if (it[1] === "history")
+    else if (it[1] === "clean-show-workspace") {
+      const workspace = cleanWorkspaces().find((entry) => entry.key === it[2].id);
+      if (workspace) setWorkspaceHidden(workspace, false);
+    } else if (it[1] === "history")
       openAgentTab(it[2].cwd, historyArgv(it[2].terminal), `${it[2].name} history`);
     else if (it[1] === "resume") openAgentTab(it[2].cwd, resumeArgv(it[2].app));
     else if (it[1] === "forget-history") confirmForgetHistory(it[2].terminal, it[2].name);
@@ -481,6 +505,7 @@ export default class Menu extends View {
   }
 
   render(_cx: Context) {
+    if (this.clean) return this.clean.render();
     if (props()?.tab === "rename-pane") return this.renderPaneName();
     const t = theme() as Record<string, `#${string}`>;
     const list = items(props(), this.git);

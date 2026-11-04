@@ -1,7 +1,7 @@
 # Frantss Herdr
 
-The personal `frantss` layout for Herdr, with custom mods, assets, and light and
-dark themes. TypeScript sources build into the JavaScript that Herdr loads.
+The `frantss` and opt-in `frantss-clean` layouts for Herdr, with custom mods,
+assets, and light and dark themes. TypeScript sources build into the JavaScript that Herdr loads.
 
 ## Use the checkout live
 
@@ -37,17 +37,68 @@ Links to this checkout's source or `dist/` mods are replaced by copies. A hidden
 checkout at the same path while Herdr uses it, and rebuild after cloning or
 deleting `dist/`.
 
-To activate the layout in another installation:
+To activate the clean layout:
 
 ```sh
-herdr-app do layout.switch '{"name":"frantss"}'
+herdr-app do layout.switch '{"name":"frantss-clean"}'
 ```
 
-Merge the `layout:frantss` bindings from this repo's `keys.json` into Herdr's
-`keys.json` for F2 tab rename, Shift+F2 space rename and Cmd+W to close the focused
-pane in a multi-pane tab. With one pane or no focused pane, Cmd+W asks before
-closing the tab. The link command leaves keys, session data, saved workspaces,
-settings and layout click state in Herdr's config folder.
+Use `frantss` instead of `frantss-clean` to return to the original layout.
+Installation does not switch layouts.
+
+Merge the matching `layout:frantss` or `layout:frantss-clean` section from this
+repo's `keys.json` into Herdr's `keys.json`. For clean, also merge
+`mod:frantss-manager`. The layout bindings provide F2 tab rename,
+Shift+F2 space rename and Cmd+W to close the focused pane in a multi-pane tab.
+With one pane or no focused pane, Cmd+W asks before closing the tab. The clean
+bindings also provide Cmd+Shift+B to toggle the sidebar and Cmd+Shift+, to open
+the workspace picker. The link command leaves keys, session data, saved
+workspaces, settings and layout click state in Herdr's config folder.
+
+## Clean layout and workspace management
+
+Open the workspace picker from **Workspaces** or Cmd+Shift+, then choose
+**Manage workspaces…**. The manager adds local folders through the system picker
+and paths on connected machines. Remote paths are checked on their saved
+machine, never opened as a local fallback. Linked worktrees belong to one
+workspace; independent clones and machines stay separate.
+
+In the manager, Tab and Shift+Tab move between controls. Escape dismisses the
+current menu or confirmation first, then the manager. With `mod:frantss-manager`
+merged, Cmd+W closes the manager instead of the terminal beneath it. Without that
+section, Cmd+W retains its normal pane/tab-close action; use Escape or the close
+button instead.
+
+**Hide** only filters this installation's rail. It does not stop terminals or
+remove agents from global navigation. A hidden workspace stays visible while
+you visit it, without changing that preference; hidden attention has its own
+badge. **Show all in rail** restores visibility.
+
+In the manager, save reusable bookmarks, change display names, initials and
+the 16 color presets, and move workspaces within their machine group.
+**Restore derived name and look** clears display overrides. **Forget saved
+workspace…** removes the bookmark and overrides, not files or running sessions.
+An open workspace remains detected. For a missing local folder, **Locate folder…**
+updates the bookmark while keeping its appearance, order and visibility.
+
+Folder checks and cloning require Git, `env` and a POSIX shell on the selected
+machine. Remote paths must start with `/` or `~/` (or be `~` for its home folder).
+Cloning also requires `hc`. **Clone repository…** accepts an absent or empty
+destination. Clones run in Core PTYs and continue after the manager or app closes.
+**Open clone terminal** takes you to
+Git's authentication prompt; the manager never collects credentials or accepts
+SSH host keys. A disconnected job stays **status unknown** until the original
+job can be checked. Do not start another clone into that destination.
+
+Cancel stops only the selected clone. If Git leaves a partial folder, Herdr
+preserves it. Choose an empty destination before retrying. A completed clone is
+saved automatically; opening it does not start an agent.
+Checks continue while the clean layout is open, even with its sidebar hidden.
+If Herdr is closed, saving a finished clone resumes when the clean layout opens again.
+
+The manager's **Checkouts** tab uses the guarded worktree removal described
+below. In the clean rail, reveal **Other worktrees** from a workspace's menu.
+Subscription details are under **More → Usage**; the footer warns at 90%.
 
 ## Dependencies and checks
 

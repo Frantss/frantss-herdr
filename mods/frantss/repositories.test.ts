@@ -49,6 +49,9 @@ async function harness() {
       pickFolder: unused,
       knownAgents: unused,
       hc: unused,
+      focused: unused,
+      layout: unused,
+      home: unused,
       exec: async (
         command: string,
         args: string[],

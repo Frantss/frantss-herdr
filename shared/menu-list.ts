@@ -1,7 +1,7 @@
 // The frantss popup menus' rows and keys: Up/Down move (wrapping), Home/End jump, Enter/Space
 // choose, Escape closes. The selection is a row's key, so it stays on the same row when rows load
 // or move. Mods link this file as ./menu-list.ts.
-import type { Color, Context, Element, KeyEvent } from "gpui-kit";
+import type { Color, Context, Element, KeyEvent, MouseButtonEvent } from "gpui-kit";
 import type { VirtualListScrollHandle } from "gpui-base";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, v_virtual_list, Scrollbar } from "gpui-base";
@@ -107,6 +107,7 @@ export function menuList(
   maxHeight: number,
   scroll: VirtualListScrollHandle,
   choose: (key: string, cx: Context) => unknown,
+  secondary?: (key: string, event: MouseButtonEvent, cx: Context) => void,
 ) {
   const height = Math.min(
     maxHeight,
@@ -129,7 +130,8 @@ export function menuList(
       )
         .size_full()
         .track_scroll(scroll)
-        .on_item_click((key, cx) => choose(key, cx)),
+        .on_item_click((key, cx) => choose(key, cx))
+        .when(Boolean(secondary), (element) => element.on_item_secondary_click(secondary)),
     )
     .child(Scrollbar.vertical(id).absolute().inset_0());
 }

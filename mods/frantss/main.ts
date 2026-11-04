@@ -18,6 +18,7 @@ import {
   nextCommand,
   notify,
   terminals,
+  layout,
 } from "herdr";
 
 import type { AgentInfo, SpaceInfo, TabInfo, PaneInfo, Program } from "herdr";
@@ -82,6 +83,28 @@ import {
 import { refreshAgents } from "./known-agents.ts";
 import { savedWorkspaces, WORKSPACES, type SavedWorkspace } from "./workspaces.ts";
 import { spaceName } from "./space-names.ts";
+import { findNode, type LayoutNode } from "./panel.ts";
+import {
+  cleanSavedWorkspaces,
+  cleanWorkspaces,
+  forgetCleanWorkspace,
+  hiddenWorkspaceAttention,
+  openCleanManager,
+  openCleanPicker,
+  openCleanWorkspace,
+  publishCleanCatalog,
+  showAllWorkspaces,
+  workspaceHidden,
+  workspacePresentation,
+  type CleanWorkspace,
+} from "./clean-workspaces.ts";
+import { workspaceColor } from "./clean-colors.ts";
+import {
+  refreshWorkspaceClones,
+  workspaceCloneJobs,
+  workspaceMachineReady,
+} from "./clean-workspace-operations.ts";
+import { cleanAgentSections, mergeCleanCatalog } from "./clean-rail.ts";
 
 type Theme = Record<string, `#${string}`>;
 type RepositoryLookup = {
@@ -264,6 +287,95 @@ const toggleCollapsed = (id: string) =>
       ? collapsedIds().filter((other) => other !== id)
       : [...collapsedIds(), id],
   );
+// The clean layout (props `variant: "clean"`) keeps its own disclosure state, so it starts as designed
+// whatever the frantss layout kept. Workspaces, spaces and settled tabs use the ids above; "open:<id>"
+// opens a section that starts closed (working, idle, closed); "worktrees-shown:<key>" lists a
+// workspace's Other worktrees, which its menu asks for.
+const CLEAN_COLLAPSED = "frantss.clean.collapsed";
+const cleanIds = () => (shared(CLEAN_COLLAPSED) as string[] | null) ?? [];
+const toggleClean = (id: string) =>
+  setShared(
+    CLEAN_COLLAPSED,
+    cleanIds().includes(id) ? cleanIds().filter((other) => other !== id) : [...cleanIds(), id],
+  );
+const isClean = () => props()?.variant === "clean";
+// Drops a workspace's Other worktrees row until its menu asks for it again.
+const hideCleanWorktrees = (key: string) =>
+  setShared(
+    CLEAN_COLLAPSED,
+    cleanIds().filter((id) => id !== `worktrees-shown:${key}` && id !== `worktrees:${key}`),
+  );
+// The clean header owns usage refreshes; the rail and menus read its shared snapshot.
+const CLEAN_USAGE = "frantss.clean.usage";
+const CLEAN_WINDOW_WIDTH = "frantss.clean.windowWidth";
+// Each repository's last batch worktree removal, by workspace key: { at, removed, skipped }.
+const WORKTREE_REMOVALS = "frantss.clean.worktreeRemovals";
+// Clone jobs that can still change, which the rail checks on its worktree timer.
+const UNRESOLVED_CLONES: Record<string, true> = {
+  starting: true,
+  running: true,
+  authentication: true,
+  unknown: true,
+};
+// The clean rail widths below which the hidden-attention badge drops its word.
+const NARROW_RAIL = 200;
+// A static icon and a word for each status: the clean layout never pulses and never relies on color.
+const STATE_WORDS: Record<string, string> = {
+  blocked: "Needs you",
+  done: "Unread",
+  working: "Working",
+  idle: "Idle",
+};
+const stateIcon = (t: Theme, status: string, size = 12) =>
+  svg(`mods/frantss/state-${status}.svg`)
+    .size(size)
+    .flex_none()
+    .text_color(t[status] ?? t.dim);
+const stateTag = (t: Theme, status: string) =>
+  h_flex()
+    .flex_none()
+    .gap(4)
+    .items_center()
+    .text_size(11)
+    .text_color(t[status] ?? t.dim)
+    .child(stateIcon(t, status))
+    .child(STATE_WORDS[status] ?? status);
+// A quiet outlined word after a name, such as a visited workspace's "Hidden".
+const tag = (t: Theme, text: string) =>
+  div()
+    .flex_none()
+    .px(4)
+    .rounded(3)
+    .border_1()
+    .border_color(t.border)
+    .text_size(10)
+    .text_color(t.muted)
+    .child(text);
+// A workspace's initials on its preset color, opaque in both themes.
+const cleanAvatar = (w: CleanWorkspace, size = 16) => {
+  const { initials } = workspacePresentation(w);
+  const { bg, fg } = workspaceColor(w);
+  return h_flex()
+    .size(size)
+    .flex_none()
+    .rounded(3)
+    .bg(bg as `#${string}`)
+    .items_center()
+    .justify_center()
+    .text_size(size >= 16 ? 9 : 8)
+    .line_height(`${size}px`)
+    .text_center()
+    .text_color(fg as `#${string}`)
+    .child(initials);
+};
+const cleanMenu = (tab: string, target: Record<string, unknown>) =>
+  openOverlay({
+    mod: "frantss-menu",
+    kind: "popup",
+    width: 320,
+    height: 440,
+    props: { variant: "clean", tab, target },
+  });
 // Each workspace's avatar color by workspace key, a theme color name, kept in shared state (persisted).
 const WORKSPACE_COLORS = "frantss.workspaceColors";
 const workspaceColors = () => (shared(WORKSPACE_COLORS) as Record<string, string> | null) ?? {};
@@ -368,6 +480,11 @@ export default class Frantss extends View {
   // Each place's commits ahead and behind its upstream (null outside a repo), and when it was read.
   declare branches: Record<string, { checkedAt: number; status: BranchStatus | null }>;
   declare statusStamps: StatusStamps;
+  cleanWorktreeKeys = "";
+  cleanRemovalSeen = new Map<string, number>();
+  declare railWidth: number;
+  declare publishedUsage: string;
+  declare refreshingClones: boolean;
   init(_p: unknown, cx: AsyncContext) {
     // The rail and the breadcrumb both name workspaces by repo.
     if (props()?.role !== "rail" && props()?.role !== "top") return;
@@ -375,7 +492,8 @@ export default class Frantss extends View {
     // place key -> "main" (a repo's own checkout), "linked" (a worktree) or null, once looked up: the space
     // menu's worktree items, handed to it so it opens without asking git itself.
     this.checkouts = {};
-    if (props()?.role === "rail") {
+    // Clean commands must survive a hidden rail. Only the always-present header owns them.
+    if (isClean() ? props()?.role === "top" : props()?.role === "rail") {
       for (const machine of new Set(["", ...spaces().map((s) => s.machine ?? "")]))
         refreshAgents(machine).catch(() => {});
       cx.spawn(async (cx) => {
@@ -390,26 +508,60 @@ export default class Frantss extends View {
             this.confirmedBulkWorktreeRemoval(command.slice("remove-worktrees:".length), cx);
           if (command.startsWith("remove-worktree:"))
             this.confirmedWorktreeRemoval(command.slice("remove-worktree:".length), cx);
+          if (command.startsWith("open-worktree:")) {
+            const { tree, key } = JSON.parse(
+              decodeURIComponent(command.slice("open-worktree:".length)),
+            );
+            this.openWorktree(tree, key, cx);
+          }
+          if (command.startsWith("request-worktree:")) {
+            const { tree, key } = JSON.parse(
+              decodeURIComponent(command.slice("request-worktree:".length)),
+            );
+            this.requestWorktreeRemoval(tree, key, cx);
+          }
           if (command.startsWith("forget-history:"))
             await this.forgetHistory(decodeURIComponent(command.slice("forget-history:".length)));
           if (command.startsWith("move-pane:")) {
             const id = decodeURIComponent(command.slice("move-pane:".length));
             cx.spawn((cx) => this.movePane(id, cx));
           }
+          if (command.startsWith("show-worktrees:"))
+            this.showCleanWorktrees(
+              decodeURIComponent(command.slice("show-worktrees:".length)),
+              cx,
+            );
+          if (command === "refresh-clones") this.refreshClones(cx, true);
+          if (command.startsWith("hide-worktrees:"))
+            hideCleanWorktrees(decodeURIComponent(command.slice("hide-worktrees:".length)));
+          // The menu asked first (a confirm dialog); this forgets the bookmark and its looks only.
+          if (command.startsWith("forget-workspace:"))
+            forgetCleanWorkspace(decodeURIComponent(command.slice("forget-workspace:".length)));
+          if (command.startsWith("request-worktrees:"))
+            this.requestBulkWorktreeRemoval(
+              decodeURIComponent(command.slice("request-worktrees:".length)),
+              cx,
+            );
         }
       });
       this.refreshSubscriptions(cx);
       cx.timer.every(SUBSCRIPTION_REFRESH_MS, (cx) => this.refreshSubscriptions(cx));
-      cx.timer.every(CONTEXT_REFRESH_MS, (cx) => this.refreshContext(cx));
-      cx.timer.every(AGE_REFRESH_MS, (cx) => cx.notify());
-      cx.timer.every(10_000, (cx) => this.refreshWorktrees(cx));
-      this.refreshWorktrees(cx);
+      if (isClean()) {
+        cx.timer.every(10_000, (cx) => this.refreshClones(cx));
+        this.refreshClones(cx);
+      }
       const prs = new AgentPrTracker((args) => exec("gh", args), shared, setShared);
       cx.timer.every(PR_LINKS_MS, (cx) => {
         const tracked = trackedAgents(terminals(), agents(), agentRecords());
         if (prs.due(tracked, Date.now()))
           cx.spawn(() => prs.lookUp(tracked, Date.now()).catch(() => {}));
       });
+    }
+    if (props()?.role === "rail") {
+      cx.timer.every(CONTEXT_REFRESH_MS, (cx) => this.refreshContext(cx));
+      cx.timer.every(AGE_REFRESH_MS, (cx) => cx.notify());
+      cx.timer.every(10_000, (cx) => this.refreshWorktrees(cx));
+      this.refreshWorktrees(cx);
     }
   }
 
@@ -525,7 +677,10 @@ export default class Frantss extends View {
           return result.stdout;
         },
         () => Date.now(),
-        () => cx.notify(),
+        () => {
+          if (isClean()) this.publishUsage();
+          cx.notify();
+        },
       );
     });
   }
@@ -536,6 +691,60 @@ export default class Frantss extends View {
     if (!this.repos) return;
     const keys = [...places, ...savedWorkspaces().map((w) => folderKey(w.folder))];
     for (const key of keys) if (!(key in this.repos)) this.lookUp(key, cx);
+  }
+
+  // The clean layout's lookups: places of open spaces and saved workspaces (on any machine), only on
+  // machines that can answer now. A machine that comes back is looked up at the next render.
+  cleanTrack(cx: Context, snapshot: WorkspaceSnapshot, spaceIds?: Set<string>) {
+    if (!this.repos) return;
+    const places = snapshot.spaces
+      .filter((s) => (!spaceIds || spaceIds.has(s.id)) && workspaceMachineReady(s.machine ?? null))
+      .map((s) => snapshot.placeBySpace.get(s.id));
+    if (!spaceIds)
+      for (const w of cleanSavedWorkspaces())
+        if (workspaceMachineReady(w.machine)) places.push(JSON.stringify([w.machine, w.folder]));
+    for (const key of places) if (!(key in this.repos)) this.lookUp(key, cx);
+  }
+
+  // Open groups and saved workspaces as clean workspaces, for every client of the catalog.
+  // A saved workspace takes its repository's key once its folder is looked up; until then, or when
+  // its machine can't answer, it keeps the key it was saved with.
+  cleanCatalog(snapshot: WorkspaceSnapshot, groups: SpaceGroup[]): CleanWorkspace[] {
+    const open = groups.map((g): CleanWorkspace => {
+      const places = [...new Set(g.spaces.map((s) => snapshot.placeBySpace.get(s.id)))];
+      const repo = places.map((place) => this.repos?.[place]).find(Boolean) ?? null;
+      const main = g.spaces.find(
+        (s) => this.checkouts?.[snapshot.placeBySpace.get(s.id)] === "main",
+      );
+      const folder = repo
+        ? ((main && this.checkoutRoots[snapshot.placeBySpace.get(main.id)]) ?? repoRoot(repo))
+        : g.folder;
+      return {
+        key: g.key,
+        machine: g.spaces[0].machine ?? null,
+        folder,
+        repo,
+        name: repo ? repoName(repo) : (base(folder) ?? folder),
+        places,
+        spaceIds: g.spaces.map((s) => s.id),
+        saved: false,
+      };
+    });
+    const saved = cleanSavedWorkspaces().map((w): CleanWorkspace => {
+      const place = JSON.stringify([w.machine, w.folder]);
+      const known = place in (this.repos ?? {}) && !this.lookingUp?.has(place);
+      const repo = known ? this.repos[place] : w.repo;
+      return {
+        ...w,
+        key: repo ? JSON.stringify([w.machine, repo]) : known ? place : w.key,
+        repo,
+        name: repo ? repoName(repo) : known ? (base(w.folder) ?? w.folder) : w.name,
+        places: [...new Set([...w.places, place])],
+        spaceIds: [],
+        saved: true,
+      };
+    });
+    return mergeCleanCatalog(open, saved);
   }
 
   // Asks the core which terminals finished whenever an agent or a pane goes (a closed tab takes
@@ -692,7 +901,70 @@ export default class Frantss extends View {
     });
   }
 
+  // Checks clone jobs only while one can still change; refreshWorkspaceClones runs one check at a time.
+  // `explicit`: a recovery route asked, so it checks even when no job looks unresolved here.
+  refreshClones(cx: Context, explicit = false) {
+    if (
+      this.refreshingClones ||
+      (!explicit && !workspaceCloneJobs().some((job) => UNRESOLVED_CLONES[job.status]))
+    )
+      return;
+    this.refreshingClones = true;
+    cx.spawn(async (cx) => {
+      try {
+        await refreshWorkspaceClones();
+      } catch {
+        // A job's own record says what went wrong; the next tick checks again.
+      } finally {
+        this.refreshingClones = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The workspace menu's Show other worktrees: lists them open under the workspace and reads them now.
+  showCleanWorktrees(key: string, cx: Context) {
+    const ids = cleanIds();
+    const wanted = [`worktrees-shown:${key}`, `worktrees:${key}`].filter((id) => !ids.includes(id));
+    const next = [...ids.filter((id) => id !== `workspace:${key}`), ...wanted];
+    if (next.length !== ids.length || wanted.length) setShared(CLEAN_COLLAPSED, next);
+    this.refreshWorktrees(cx, key);
+  }
+
+  // Visible repository workspaces with Other worktrees open, independent of whether the rail drew.
+  cleanWorktreeTargets(forceKey?: string): WorktreeTarget[] {
+    const ids = cleanIds();
+    const snapshot = workspaceSnapshot();
+    const active = snapshot.spaces.find((s) => s.active);
+    return cleanWorkspaces()
+      .filter((w) => !workspaceHidden(w) || (active && w.spaceIds.includes(active.id)))
+      .map((workspace) => ({
+        workspace,
+        spaces: snapshot.spaces.filter((s) => workspace.spaceIds.includes(s.id)),
+      }))
+      .filter(
+        ({ workspace: w }) =>
+          w.repo &&
+          w.key === JSON.stringify([w.machine, w.repo]) &&
+          workspaceMachineReady(w.machine) &&
+          !ids.includes(`workspace:${w.key}`) &&
+          ids.includes(`worktrees-shown:${w.key}`) &&
+          (ids.includes(`worktrees:${w.key}`) || forceKey === w.key),
+      )
+      .map(({ workspace: w, spaces }) => ({
+        key: w.key,
+        cwd: spaces.length ? snapshot.cwdBySpace.get(spaces[0].id) : w.folder,
+        machine: w.machine,
+      }));
+  }
+
   refreshWorktrees(cx: Context, forceKey?: string) {
+    if (isClean()) {
+      const targets = this.cleanWorktreeTargets(forceKey);
+      if (targets.length)
+        cx.spawn((cx) => this.worktrees.refresh(targets, () => cx.notify(), forceKey));
+      return;
+    }
     const collapsed = collapsedIds();
     if (
       collapsed.includes("spaces") ||
@@ -740,6 +1012,10 @@ export default class Frantss extends View {
   }
 
   openWorktree(worktree: Worktree, key: string, cx: Context) {
+    if (isClean() && props()?.role === "rail") {
+      run(`frantss.open-worktree:${encodeURIComponent(JSON.stringify({ tree: worktree, key }))}`);
+      return;
+    }
     if (this.removingWorktrees.has(JSON.stringify([key, worktree.path]))) {
       notify({ title: "Worktree removal is in progress", level: "error" });
       return;
@@ -862,6 +1138,10 @@ export default class Frantss extends View {
   }
 
   requestWorktreeRemoval(tree: Worktree, key: string, cx: Context) {
+    if (isClean() && props()?.role === "rail") {
+      run(`frantss.request-worktree:${encodeURIComponent(JSON.stringify({ tree, key }))}`);
+      return;
+    }
     const target = { key, path: tree.path };
     const removalKey = JSON.stringify([key, tree.path]);
     if (tree.main || this.checkingRemoval.has(removalKey) || this.removingWorktrees.has(removalKey))
@@ -945,6 +1225,10 @@ export default class Frantss extends View {
   }
 
   requestBulkWorktreeRemoval(key: string, _cx: Context) {
+    if (isClean() && props()?.role === "rail") {
+      run(`frantss.request-worktrees:${encodeURIComponent(key)}`);
+      return;
+    }
     if (this.busyBulkRemoval.has(key)) return;
     if (this.pendingBulkRemoval) this.cancelBulkWorktreeRemoval(this.pendingBulkRemoval.token);
     this.busyBulkRemoval.add(key);
@@ -956,7 +1240,11 @@ export default class Frantss extends View {
       kind: "dialog",
       width: 640,
       height: 560,
-      props: { token, command: { name: `frantss.remove-worktrees:${token}` } },
+      props: {
+        token,
+        command: { name: `frantss.remove-worktrees:${token}` },
+        ...(isClean() ? { stay: true } : {}),
+      },
     });
   }
 
@@ -1001,11 +1289,24 @@ export default class Frantss extends View {
     this.busyBulkRemoval.add(key);
     for (const target of plan.targets)
       this.removingWorktrees.add(JSON.stringify([key, target.path]));
+    // The clean layout's dialog stays for the outcome, and the outcome is kept for Manage workspaces.
+    const clean = isClean();
+    const report = (outcome: Record<string, unknown>) =>
+      run(
+        `frantss-worktree-removal.result:${encodeURIComponent(JSON.stringify({ token, done: true, ...outcome }))}`,
+      );
     cx.spawn(async (cx) => {
       try {
         const result = await removeWorktrees(plan, exec, (target) =>
           this.worktreeRemovalBlock(target, false),
         );
+        if (clean) {
+          report({ removed: result.removed, skipped: result.skipped });
+          setShared(WORKTREE_REMOVALS, {
+            ...(shared(WORKTREE_REMOVALS) as Record<string, unknown> | null),
+            [key]: { at: Date.now(), removed: result.removed, skipped: result.skipped },
+          });
+        }
         notify({
           title: `Removed ${result.removed.length} worktree${result.removed.length === 1 ? "" : "s"}; skipped ${result.skipped.length}`,
           body: [
@@ -1014,6 +1315,9 @@ export default class Frantss extends View {
           ].join("\n"),
         });
         this.refreshWorktrees(cx, key);
+      } catch (error) {
+        if (clean) report({ error: String(error) });
+        notify({ title: "Could not remove worktrees", body: String(error), level: "error" });
       } finally {
         for (const target of plan.targets)
           this.removingWorktrees.delete(JSON.stringify([key, target.path]));
@@ -1311,9 +1615,11 @@ export default class Frantss extends View {
       action,
       urgent,
       collapsed,
-    }: Omit<RailSection, "rows"> & { collapsed: boolean },
+      toggle,
+    }: Omit<RailSection, "rows"> & { collapsed: boolean; toggle?: () => unknown },
   ) {
     const activate = (cx: Context) => {
+      if (toggle) return toggle();
       toggleCollapsed(id);
       if (id === "spaces") this.refreshWorktrees(cx);
     };
@@ -2079,6 +2385,757 @@ export default class Frantss extends View {
     return result;
   }
 
+  prepareCleanModel(cx: Context, snapshot: WorkspaceSnapshot) {
+    this.cleanTrack(cx, snapshot);
+    this.publishWorkspaces(snapshot);
+    const list = agents();
+    this.trackAgents(cx, list, snapshot);
+    const sections = cleanAgentSections(list, () => true);
+    setAgentOrder(
+      [...sections.attention, ...sections.working, ...sections.idle].map((a) => a.address),
+    );
+    if (!this.lookingUp?.size)
+      publishCleanCatalog(this.cleanCatalog(snapshot, this.spaceGroups(snapshot)));
+    this.publishUsage();
+  }
+
+  refreshCleanRailWorktrees(cx: Context) {
+    const keys = JSON.stringify(this.cleanWorktreeTargets().map((target) => target.key));
+    if (keys !== this.cleanWorktreeKeys) {
+      this.cleanWorktreeKeys = keys;
+      cx.timer.after(0, (cx) => this.refreshWorktrees(cx));
+    }
+    const outcomes = shared("frantss.clean.worktreeRemovals") as Record<
+      string,
+      { at: number }
+    > | null;
+    for (const [key, outcome] of Object.entries(outcomes ?? {})) {
+      if (this.cleanRemovalSeen.get(key) === outcome.at) continue;
+      this.cleanRemovalSeen.set(key, outcome.at);
+      cx.timer.after(0, (cx) => this.refreshWorktrees(cx, key));
+    }
+  }
+
+  // The clean layout's rail: Attention, then the workspace tree (shown workspaces, and a hidden one
+  // while it holds the current space), then Working, Idle and Recently closed, closed until opened.
+  // Agent navigation keeps the global order; only what the rail draws is filtered. Rows sit in flow,
+  // without glides or markers: the current row is filled.
+  cleanRail(t: Theme, list: AgentInfo[], snapshot: WorkspaceSnapshot, cx: Context) {
+    this.usedRailFocus.clear();
+    this.previousRailOrder = this.railOrder;
+    this.railOrder = [];
+    this.rowControls.clear();
+    const ids = cleanIds();
+    const now = Date.now();
+    const placeOf = (s: SpaceInfo) => snapshot.placeBySpace.get(s.id);
+    const workspaces = cleanWorkspaces().map((workspace) => {
+      const inside = new Set(workspace.spaceIds);
+      return {
+        workspace,
+        spaces: snapshot.spaces.filter((s) => inside.has(s.id)),
+        hidden: workspaceHidden(workspace),
+      };
+    });
+    const active = snapshot.spaces.find((s) => s.active);
+    // A hidden workspace shows only while it holds the current space; that changes no count.
+    const rendered = workspaces.filter((e) => !e.hidden || (active && e.spaces.includes(active)));
+    this.refreshCleanRailWorktrees(cx);
+    const shownCount = workspaces.filter((e) => !e.hidden).length;
+    const hiddenSpaces = new Set(
+      workspaces.filter((e) => e.hidden).flatMap((e) => e.workspace.spaceIds),
+    );
+    const sections = cleanAgentSections(list, (a) => !hiddenSpaces.has(a.space));
+    const hiddenAttention = hiddenWorkspaceAttention();
+    const workspaceOfSpace = new Map(
+      workspaces.flatMap((e) =>
+        e.workspace.spaceIds.map((id): [string, CleanWorkspace] => [id, e.workspace]),
+      ),
+    );
+    const focusedAgent = list.find((a) => a.focused);
+    // The focused agent's context, on the row that shows its terminal.
+    const meter = (shown: (string | null)[]) =>
+      focusedAgent &&
+      this.context?.address === focusedAgent.address &&
+      shown.includes(focusedAgent.address)
+        ? this.contextMeter(t, this.context.usage)
+        : undefined;
+    // A row's state at its end: a word on a row that is one terminal, else only its icon; then `plus`.
+    const stateEnd = (status: string | null, word: boolean, plus?: Element) => {
+      const state =
+        status && status !== "idle" ? (word ? stateTag(t, status) : stateIcon(t, status)) : null;
+      if (!state && !plus) return undefined;
+      return h_flex()
+        .flex_none()
+        .gap(6)
+        .items_center()
+        .when(Boolean(state), (e) => e.child(state))
+        .when(Boolean(plus), (e) => e.child(plus));
+    };
+    const newThread = (key: string, target: Record<string, unknown>, owner: string) =>
+      this.plus(t, `new-${key}`, "New thread", () => openThread(target), owner);
+
+    const tabPanes = (tab: TabInfo) => snapshot.panesByTab.get(tab.id) ?? [];
+    const folded = (tab: TabInfo) =>
+      tab.settled && tab.status !== "blocked" && tab.status !== "done";
+    const standsForTab = (s: SpaceInfo) =>
+      s.tabs.length === 1 && !folded(s.tabs[0]) && tabPanes(s.tabs[0]).length < 2;
+    const split = (tab: TabInfo) => tabPanes(tab).length > 1;
+    const terminalsOf = (tab: TabInfo) => tabPanes(tab).map((pane) => pane.terminal);
+    const spaceClosed = (s: SpaceInfo) =>
+      ids.includes(`space:${s.id}:closed`) || (!s.active && !ids.includes(`space:${s.id}:open`));
+    const toggleSpace = (s: SpaceInfo) =>
+      setShared(CLEAN_COLLAPSED, [
+        ...cleanIds().filter((id) => !id.startsWith(`space:${s.id}:`)),
+        `space:${s.id}:${spaceClosed(s) ? "open" : "closed"}`,
+      ]);
+    const checkoutOf = (s: SpaceInfo) => this.checkouts?.[placeOf(s)];
+    const paneMenu = (pane: PaneInfo, space?: SpaceInfo) =>
+      cleanMenu("pane", {
+        pane: pane.pane,
+        terminal: pane.terminal,
+        ...(space
+          ? { space: space.id, spaceName: spaceName(space), checkout: checkoutOf(space) }
+          : {}),
+      });
+    const tabMenu = (s: SpaceInfo, tab: TabInfo, parentSpace = false) => {
+      const panes = tabPanes(tab);
+      return panes.length === 1
+        ? paneMenu(panes[0], parentSpace ? s : undefined)
+        : cleanMenu("tab", { id: tab.id, space: s.id, name: tabName(tab, panes, s) });
+    };
+    const spaceIcon = (s: SpaceInfo) =>
+      standsForTab(s)
+        ? programIcon(t, snapshot.leadByTab.get(s.tabs[0].id)?.program)
+        : checkoutOf(s) === "linked"
+          ? treeIcon(t, "mods/workspace-chrome/branch.svg")
+          : treeIcon(t, "mods/frantss/checkout.svg");
+    const spaceRow = (s: SpaceInfo): RailRow => {
+      const single = standsForTab(s);
+      return {
+        id: `space-${s.id}`,
+        current: s.active && single,
+        lit: s.active,
+        indent: 14,
+        lead: spaceIcon(s),
+        text: single ? tabName(s.tabs[0], tabPanes(s.tabs[0]), s) : spaceName(s),
+        value: single ? meter(terminalsOf(s.tabs[0])) : undefined,
+        end: stateEnd(s.status, single),
+        hoverEnd: stateEnd(
+          s.status,
+          single,
+          newThread(
+            `tab-${s.id}`,
+            {
+              space: s.id,
+              folder: snapshot.cwdBySpace.get(s.id),
+              machine: s.machine,
+              targetLabel: "This checkout",
+              checkout: checkoutOf(s),
+            },
+            `space-${s.id}`,
+          ),
+        ),
+        collapsed: single ? undefined : spaceClosed(s),
+        activate: () => (single ? run("space.select", { id: s.id }) : toggleSpace(s)),
+        onMenu: () =>
+          single
+            ? tabMenu(s, s.tabs[0], true)
+            : cleanMenu("space", { id: s.id, name: spaceName(s), checkout: checkoutOf(s) }),
+      };
+    };
+    const tabRow = (s: SpaceInfo, tab: TabInfo): RailRow => ({
+      id: `tab-${tab.id}`,
+      current: s.active && tab.active && !split(tab),
+      indent: 28,
+      lead: programIcon(t, snapshot.leadByTab.get(tab.id)?.program),
+      text: tabName(tab, tabPanes(tab), s),
+      value: split(tab) ? undefined : meter(terminalsOf(tab)),
+      end: stateEnd(tab.status, !split(tab)),
+      activate: () => run("tab.select", { id: tab.id }),
+      onMenu: () => tabMenu(s, tab),
+    });
+    const paneRows = (s: SpaceInfo, tab: TabInfo): RailRow[] =>
+      (split(tab) ? tabPanes(tab) : []).map((pane, index, all) => ({
+        id: `pane-${pane.pane}`,
+        current: s.active && tab.active && pane.focused,
+        indent: 42,
+        connector: index === all.length - 1 ? "└" : "├",
+        lead: programIcon(t, pane.program),
+        text: paneName(pane),
+        value: meter([pane.terminal]),
+        end: stateEnd(pane.status, true),
+        activate: () => run("pane.focus", { pane: pane.pane }),
+        onMenu: () => paneMenu(pane),
+      }));
+    const tabRows = (s: SpaceInfo): RailRow[] => {
+      if (standsForTab(s) || spaceClosed(s)) return [];
+      const rows = s.tabs
+        .filter((tab) => !folded(tab))
+        .flatMap((tab) => [tabRow(s, tab), ...paneRows(s, tab)]);
+      const settled = s.tabs.filter(folded);
+      if (!settled.length) return rows;
+      const key = `settled:${s.id}`;
+      const open = ids.includes(key);
+      rows.push({
+        id: `settled-${s.id}`,
+        text: `${settled.length} settled tab${settled.length === 1 ? "" : "s"}`,
+        indent: 28,
+        dim: true,
+        collapsed: !open,
+        activate: () => toggleClean(key),
+      });
+      if (open)
+        for (const tab of settled)
+          rows.push({
+            ...tabRow(s, tab),
+            id: `settled-tab-${tab.id}`,
+            indent: 42,
+            dim: true,
+            current: false,
+            end: this.control(t, `restore-tab-${tab.id}`, "Restore tab", "↩", () =>
+              run("tab.unsettle", { id: tab.id }),
+            ),
+          });
+      return rows;
+    };
+    // A workspace row: its avatar and display name, "Hidden" while visited, its spaces under it
+    // unless closed, and Other worktrees once its menu asked for them. With nothing open, choosing
+    // it opens its saved folder on its machine.
+    const workspaceRows = ({
+      workspace: w,
+      spaces: open,
+      hidden,
+    }: (typeof workspaces)[number]): RailRow[] => {
+      const { name } = workspacePresentation(w);
+      const closedKey = `workspace:${w.key}`;
+      const own = open.find((s) => checkoutOf(s) === "main") ?? open[0];
+      const checkout = own && checkoutOf(own);
+      const thread = own
+        ? {
+            space: own.id,
+            folder: this.checkoutRoots[placeOf(own)] ?? snapshot.cwdBySpace.get(own.id),
+            machine: own.machine,
+            repo: Boolean(w.repo),
+            checkout,
+            targetLabel:
+              checkout === "main"
+                ? "Main checkout"
+                : checkout === "linked"
+                  ? "First open checkout (no main checkout open)"
+                  : "First open checkout (type not verified)",
+          }
+        : { folder: w.folder, machine: w.machine, repo: Boolean(w.repo), targetLabel: "New space" };
+      const worktreesShown =
+        Boolean(w.repo) &&
+        w.key === JSON.stringify([w.machine, w.repo]) &&
+        ids.includes(`worktrees-shown:${w.key}`);
+      const expandable = open.length > 0 || worktreesShown;
+      const closed = ids.includes(closedKey);
+      const status = mostUrgent(open.map((s) => s.status));
+      const head: RailRow = {
+        id: `group-${w.key}`,
+        lit: open.length > 0,
+        dim: !open.length,
+        lead: cleanAvatar(w),
+        text: name,
+        tail: hidden ? tag(t, "Hidden") : undefined,
+        value: open.length ? undefined : "closed",
+        end: stateEnd(status, false),
+        hoverEnd: stateEnd(status, false, newThread(w.key, thread, `group-${w.key}`)),
+        collapsed: expandable ? closed : undefined,
+        activate: expandable
+          ? (cx) => {
+              toggleClean(closedKey);
+              this.refreshWorktrees(cx);
+            }
+          : () => openCleanWorkspace(w),
+        onMenu: () =>
+          cleanMenu("clean-workspace", {
+            key: w.key,
+            name,
+            machine: w.machine,
+            folder: w.folder,
+            repo: w.repo,
+            saved: w.saved,
+            hidden,
+            visiting: hidden,
+            open: open.length > 0,
+            local: w.machine === null,
+            worktreesShown,
+            thread,
+          }),
+      };
+      if (!expandable || closed) return [head];
+      const worktrees = worktreesShown
+        ? this.worktreeRows(
+            t,
+            w.key,
+            open,
+            snapshot,
+            ids.includes(`worktrees:${w.key}`),
+            (cx) => {
+              toggleClean(`worktrees:${w.key}`);
+              this.refreshWorktrees(cx);
+            },
+            this.control(
+              t,
+              `worktrees-hide-${w.key}`,
+              "Hide other worktrees",
+              svg("mods/frantss/eye-off.svg").size(10),
+              () => hideCleanWorktrees(w.key),
+              `worktrees-${w.key}`,
+            ),
+          ).map((row) => ({ ...row, indent: (row.indent ?? 0) + 14 }))
+        : [];
+      return [head, ...open.flatMap((s) => [spaceRow(s), ...tabRows(s)]), ...worktrees];
+    };
+    const treeRows = rendered.flatMap(workspaceRows);
+    if (!workspaces.length)
+      treeRows.push({
+        id: "clean-add-folder",
+        lead: treeIcon(t, "mods/workspace-chrome/folder-plus.svg"),
+        text: "Add a folder…",
+        activate: () => openCleanManager({ page: "add" }),
+      });
+    else if (!shownCount)
+      treeRows.push(
+        {
+          id: "clean-all-hidden",
+          dim: true,
+          lead: treeIcon(t, "mods/frantss/eye-off.svg"),
+          text: "All workspaces are hidden",
+        },
+        {
+          id: "clean-show-all",
+          lit: true,
+          lead: treeIcon(t, "mods/frantss/eye.svg"),
+          text: "Show all",
+          activate: () => showAllWorkspaces(),
+        },
+        {
+          id: "clean-choose-workspaces-row",
+          lead: treeIcon(t, "mods/frantss/list-checks.svg"),
+          text: "Choose workspaces…",
+          activate: () => openCleanPicker(),
+        },
+      );
+
+    const named = new Set(
+      snapshot.spaces.flatMap((s) => s.tabs.filter((tab) => tab.named).map((tab) => tab.id)),
+    );
+    const since = (a: AgentInfo) => {
+      const stamp = this.statusStamps?.[a.address];
+      return stamp ? age(now - stamp.at) : undefined;
+    };
+    // An agent outside the tree: where it is, its context or time in its state, then its state.
+    const agentRow = (a: AgentInfo): RailRow => {
+      const w = workspaceOfSpace.get(a.space);
+      const where = [
+        ...new Set([w && workspacePresentation(w).name, a.space_name].filter(Boolean)),
+      ];
+      const chip = this.prChip(t, a.address);
+      return {
+        id: `agent-${a.address}`,
+        current: a.focused,
+        agent: true,
+        lead: icon(t, a.program),
+        text: named.has(a.tab)
+          ? a.tab_name
+          : paneName(
+              snapshot.panesByTab.get(a.tab)?.find((p) => p.pane === a.pane) ?? {
+                pane: a.pane,
+                title: a.title,
+                program: a.program,
+              },
+            ),
+        tail: where.length
+          ? div().min_w(0).truncate().text_color(t.dim).child(where.join(" / "))
+          : undefined,
+        value: meter([a.address]) ?? since(a),
+        end: h_flex()
+          .flex_none()
+          .gap(6)
+          .items_center()
+          .when(Boolean(chip), (e) => e.child(chip))
+          .when(a.pinned, (e) =>
+            e.child(
+              svg("mods/workspace-chrome/pin.svg")
+                .size(11)
+                .flex_none()
+                .text_color(t.dim)
+                .accessibility_label("Pinned"),
+            ),
+          )
+          .child(stateTag(t, a.status)),
+        activate: () => run("agent.focus", { terminal: a.address }),
+        onMenu: () => cleanMenu("pane", { pane: a.pane, terminal: a.address }),
+        hoverEnd: this.agentControls(t, a),
+      };
+    };
+
+    const total = workspaces.length;
+    const narrow = (this.railWidth ?? 240) < NARROW_RAIL;
+    const waitingHidden = hiddenAttention.length;
+    const workspacesHeader = h_flex()
+      .id("header-workspaces")
+      .flex_none()
+      .h(RAIL.header)
+      .pl(12)
+      .pr(8)
+      .gap(4)
+      .items_center()
+      .child(div().flex_none().text_size(11).text_color(t.muted).child("Workspaces"))
+      .child(
+        button(
+          "clean-choose-workspaces",
+          h_flex()
+            .gap(4)
+            .items_center()
+            .child(shownCount < total ? `${shownCount} of ${total}` : String(total))
+            .child(svg("mods/frantss-files/chevron-down.svg").size(10).text_color(t.dim)),
+          () => openCleanPicker(),
+          { variant: "quiet", size: "dense" },
+        )
+          .px(6)
+          .text_size(11)
+          .accessibility_label(
+            `Workspaces in rail: ${shownCount} of ${total} shown. Choose workspaces`,
+          ),
+      )
+      .child(div().flex_1())
+      .when(waitingHidden > 0, (e) =>
+        e.child(
+          button(
+            "clean-hidden-attention",
+            h_flex()
+              .gap(4)
+              .items_center()
+              .child(stateIcon(t, mostUrgent(hiddenAttention.map((a) => a.status)), 11))
+              .child(narrow ? String(waitingHidden) : `${waitingHidden} hidden`),
+            () => cleanMenu("hidden-attention", {}),
+            { variant: "quiet", size: "dense" },
+          )
+            .px(6)
+            .rounded(10)
+            .border_color(t.input)
+            .text_size(11)
+            .accessibility_label(
+              `${waitingHidden} agent${waitingHidden === 1 ? "" : "s"} waiting in hidden workspaces`,
+            ),
+        ),
+      )
+      .child(this.plus(t, "add-workspace", "Add workspace", () => cleanMenu("clean-add", {})));
+
+    const attentionRows = sections.attention.map(agentRow);
+    const lower = [
+      { id: "working", title: "Working", agents: sections.working },
+      { id: "idle", title: "Idle", agents: sections.idle },
+    ]
+      .filter((s) => s.agents.length)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        count: s.agents.length,
+        rows: () => s.agents.map(agentRow),
+      }));
+    const closed = closedAgents(agentRecords());
+    if (closed.length)
+      lower.push({
+        id: "closed",
+        title: "Recently closed",
+        count: closed.length,
+        rows: () => closed.map((record) => this.closedRow(t, record, now)),
+      });
+
+    const result = v_flex()
+      .size_full()
+      .pt(8)
+      .on_size_change((size, cx) => {
+        const wasNarrow = (this.railWidth ?? 240) < NARROW_RAIL;
+        this.railWidth = size.width;
+        if (wasNarrow !== size.width < NARROW_RAIL) cx.notify();
+      })
+      .when(attentionRows.length > 0, (e) =>
+        e.child(
+          v_flex()
+            .flex_none()
+            .pb(12)
+            .gap(RAIL.rowGap)
+            .child(
+              h_flex()
+                .id("header-attention")
+                .h(RAIL.header)
+                .px(12)
+                .items_center()
+                .text_size(11)
+                .text_color(t.muted)
+                .accessibility_label(`Attention, ${sections.waiting} waiting`)
+                .child(div().flex_1().child("Attention"))
+                .child(String(sections.waiting)),
+            )
+            .child(this.cappedRows(t, "frantss-clean-attention", attentionRows)),
+        ),
+      )
+      .child(workspacesHeader)
+      .child(
+        v_flex()
+          .id("frantss-clean-tree")
+          .flex_1()
+          .min_h(0)
+          .overflow_y_scrollbar()
+          .child(
+            v_flex()
+              .flex_none()
+              .pt(RAIL.rowGap)
+              .pb(8)
+              .gap(RAIL.rowGap)
+              .children(treeRows.map((r) => this.row(t, r))),
+          ),
+      )
+      .children(
+        lower.map((s) => {
+          const open = ids.includes(`open:${s.id}`);
+          return v_flex()
+            .flex_none()
+            .pb(4)
+            .gap(RAIL.rowGap)
+            .child(
+              this.header(t, {
+                id: `clean-${s.id}`,
+                title: s.title,
+                count: s.count,
+                collapsed: !open,
+                toggle: () => toggleClean(`open:${s.id}`),
+              }),
+            )
+            .when(open, (e) => e.child(this.cappedRows(t, `frantss-clean-${s.id}`, s.rows())));
+        }),
+      )
+      .child(this.cleanFooter(t, now));
+    this.syncRailFocus(cx);
+    return result;
+  }
+
+  // Publish the header's usage to clean views only when it changes.
+  publishUsage() {
+    const value = {
+      data: this.subscriptionUsage.data,
+      refreshing: this.subscriptionUsage.refreshing,
+    };
+    const key = JSON.stringify(value);
+    if (key === this.publishedUsage) return;
+    this.publishedUsage = key;
+    setShared(CLEAN_USAGE, JSON.parse(key));
+  }
+
+  // The most used subscription window at 90% or more, with its reset; null below that, and when the
+  // value is stale or unavailable (the Usage menu says why).
+  quotaWarning(now: number) {
+    const data =
+      (shared(CLEAN_USAGE) as { data: SubscriptionUsage["data"] } | null)?.data ??
+      this.subscriptionUsage.data;
+    let warning: { name: string; percent: number; reset: string | null } | null = null;
+    for (const provider of SUBSCRIPTIONS) {
+      const snapshot = data[provider];
+      if (snapshot.error || snapshot.windows.some((w) => usageWindow(w, snapshot, now).stale))
+        continue;
+      const peak = peakWindow(snapshot, now);
+      if (!peak || peak.usedPercent < 90 || (warning && warning.percent >= peak.usedPercent))
+        continue;
+      warning = {
+        name: provider === "claude" ? "Claude" : "Codex",
+        percent: peak.usedPercent,
+        reset: resetIn(peak.resetsAt, now),
+      };
+    }
+    return (
+      warning &&
+      `${warning.name} ${Math.round(warning.percent)}%${warning.reset ? ` · resets ${warning.reset}` : ""}`
+    );
+  }
+
+  // One row: the quota warning when there is one, then More (the global menu) and Settings.
+  cleanFooter(t: Theme, now: number) {
+    const warning = this.quotaWarning(now);
+    return h_flex()
+      .flex_none()
+      .h(36)
+      .px(8)
+      .gap(4)
+      .items_center()
+      .border_t(1)
+      .border_color(t.border)
+      .when(Boolean(warning), (e) =>
+        e.child(
+          button(
+            "clean-quota",
+            h_flex()
+              .min_w(0)
+              .gap(6)
+              .items_center()
+              .child(svg("mods/frantss/warning.svg").size(12).flex_none().text_color(t.blocked))
+              .child(div().min_w(0).truncate().child(warning)),
+            () => cleanMenu("usage", {}),
+            { variant: "quiet", size: "dense" },
+          )
+            .min_w(0)
+            .flex_shrink(1)
+            .text_size(11)
+            .accessibility_label(`${warning}. Show usage`),
+        ),
+      )
+      .child(div().flex_1())
+      .child(
+        this.control(t, "clean-more", "More", svg("mods/frantss/more.svg").size(14), () =>
+          cleanMenu("clean-global", {}),
+        ),
+      )
+      .child(
+        this.control(
+          t,
+          "clean-settings",
+          "Settings",
+          svg("mods/workspace-chrome/settings.svg").size(14),
+          () => run("app.settings"),
+        ),
+      );
+  }
+
+  // The clean layout's header: where you are (workspace, then space with its commits ahead and
+  // behind, then tab), and while the rail is hidden a chip with its counts that shows it again.
+  cleanTop(t: Theme, snapshot: WorkspaceSnapshot, space: SpaceInfo | undefined, cx: Context) {
+    const tab = space?.tabs.find((each) => each.active);
+    const all = cleanWorkspaces();
+    const w = space && all.find((each) => each.spaceIds.includes(space.id));
+    const place = space && snapshot.placeBySpace.get(space.id);
+    if (place && workspaceMachineReady(space.machine ?? null)) this.trackBranches(cx, [place]);
+    const branch = place ? this.branches?.[place]?.status : null;
+    const ahead = branch?.ahead ?? 0,
+      behind = branch?.behind ?? 0;
+    const name = w && workspacePresentation(w).name;
+    const crumb = (
+      id: string,
+      content: Element[],
+      current: boolean,
+      onClick: (() => unknown) | null,
+    ) =>
+      h_flex()
+        .id(`crumb-${id}`)
+        .gap(6)
+        .items_center()
+        .when(current, (e) => e.min_w(0).text_color(t.foreground))
+        .when(!current, (e) => e.flex_none().text_color(t.muted))
+        .when(Boolean(onClick), (e) =>
+          e
+            .cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click(onClick),
+        )
+        .children(content);
+    const label = (text: string) => div().min_w(0).truncate().child(text);
+    const spaceText = space && spaceName(space);
+    const tabText = tab && tabName(tab, snapshot.panesByTab.get(tab.id) ?? [], space);
+    const crumbs = [
+      w &&
+        crumb(
+          "workspace",
+          [cleanAvatar(w), label(name), ...(workspaceHidden(w) ? [tag(t, "Hidden")] : [])],
+          false,
+          w.machine === null
+            ? () =>
+                openOverlay({
+                  mod: "frantss-open",
+                  kind: "popup",
+                  width: 200,
+                  height: 160,
+                  props: { folder: w.folder },
+                })
+            : null,
+        ),
+      space &&
+        (spaceText !== name || ahead || behind) &&
+        crumb(
+          "space",
+          [
+            treeIcon(t, "mods/workspace-chrome/branch.svg"),
+            label(spaceText),
+            ...(ahead ? [div().flex_none().text_color(t.dim).child(`↑${ahead}`)] : []),
+            ...(behind ? [div().flex_none().text_color(t.dim).child(`↓${behind}`)] : []),
+          ],
+          false,
+          () =>
+            cleanMenu("space", {
+              id: space.id,
+              name: spaceText,
+              checkout: this.checkouts?.[place],
+            }),
+        ),
+      tab &&
+        crumb(
+          "tab",
+          [programIcon(t, snapshot.leadByTab.get(tab.id)?.program), label(tabText)],
+          true,
+          () => cleanMenu("tab", { id: tab.id, space: space.id, name: tabText }),
+        ),
+    ].filter((each): each is Element => Boolean(each));
+    const rail = findNode(layout() as LayoutNode, "clean-rail");
+    let chip: Element | null = null;
+    if (rail?.hidden) {
+      const hiddenSpaces = new Set(all.filter(workspaceHidden).flatMap((each) => each.spaceIds));
+      const shown = cleanAgentSections(agents(), (a) => !hiddenSpaces.has(a.space));
+      const hidden = hiddenWorkspaceAttention();
+      const status = mostUrgent([...shown.attention, ...hidden].map((a) => a.status));
+      chip = button(
+        "clean-attention-chip",
+        h_flex()
+          .gap(6)
+          .items_center()
+          .when(Boolean(status), (e) => e.child(stateIcon(t, status)))
+          .child(`Attention ${shown.waiting}${hidden.length ? ` · ${hidden.length} hidden` : ""}`),
+        () => {
+          // A choice of the person's own: the toolbar's narrow-window hiding leaves it alone.
+          setShared("frantss.clean.railUserChoice", Date.now());
+          run("layout.show", { id: "clean-rail" });
+        },
+        { variant: "quiet", size: "compact" },
+      )
+        .border_color(t.input)
+        .rounded(12)
+        .accessibility_label(
+          `Show sidebar. ${shown.waiting} waiting${hidden.length ? `, ${hidden.length} in hidden workspaces` : ""}`,
+        );
+    }
+    return (
+      h_flex()
+        .size_full()
+        // The window's full width, for the clean toolbar's rail hiding: this block plus the toolbar's.
+        .on_size_change((size) => {
+          const width = size.width + (Number(props()?.toolbarWidth) || 0);
+          if (size.width > 0 && shared(CLEAN_WINDOW_WIDTH) !== width)
+            setShared(CLEAN_WINDOW_WIDTH, width);
+        })
+        .pl(rail && !rail.hidden ? (rail.size?.px || 260) + RAIL.pad : 84)
+        .pr(16)
+        .gap(12)
+        .items_center()
+        .text_size(12)
+        .when(Boolean(chip), (e) => e.child(chip))
+        .child(
+          h_flex()
+            .flex_1()
+            .min_w(0)
+            .gap(8)
+            .items_center()
+            .children(
+              crumbs.flatMap((each, i) =>
+                i ? [div().flex_none().text_color(t.dim).child("/"), each] : [each],
+              ),
+            ),
+        )
+    );
+  }
+
   // Subscription quota, pinned above the footer. Closed, its header shows each subscription's most used
   // window; tooltips don't show in this layout, so details stay in visible text.
   subscriptions(t: Theme, now: number) {
@@ -2395,21 +3452,31 @@ export default class Frantss extends View {
 
   render(cx: Context) {
     const t = theme() as Record<string, `#${string}`>;
-    const role = props()?.role;
+    const currentProps = props();
+    const role = currentProps?.role;
     this.railRole = role === "rail";
+    const clean = currentProps?.variant === "clean";
     if (role === "pane") return this.pane(t);
     const snapshot = workspaceSnapshot();
     if (role === "top") {
       const space = snapshot.spaces.find((s) => s.active);
+      if (clean) {
+        this.prepareCleanModel(cx, snapshot);
+        return this.cleanTop(t, snapshot, space, cx);
+      }
       this.track(cx, space ? [snapshot.placeBySpace.get(space.id)] : []);
       return this.top(t, snapshot, space);
     }
     prunePaneNames([...snapshot.panesByTab.values()].flat());
-    this.track(cx, snapshot.placeBySpace.values());
-    this.trackBranches(cx, snapshot.placeBySpace.values());
-    this.publishWorkspaces(snapshot);
+    // The clean rail has no branch tails, so it reads no ahead/behind; the header reads the current one.
+    if (clean) this.cleanTrack(cx, snapshot);
+    else {
+      this.track(cx, snapshot.placeBySpace.values());
+      this.trackBranches(cx, snapshot.placeBySpace.values());
+    }
+    if (!clean) this.publishWorkspaces(snapshot);
     const list = agents();
-    this.trackAgents(cx, list, snapshot);
+    if (!clean) this.trackAgents(cx, list, snapshot);
     this.trackStatusTimes(list);
     // A newly focused agent's context shows at once; the timer keeps it current after.
     const focused = list.find((a) => a.focused);
@@ -2418,6 +3485,6 @@ export default class Frantss extends View {
       this.contextFor = focusedAddress;
       this.refreshContext(cx);
     }
-    return this.rail(t, list, snapshot, cx);
+    return clean ? this.cleanRail(t, list, snapshot, cx) : this.rail(t, list, snapshot, cx);
   }
 }

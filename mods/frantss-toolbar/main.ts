@@ -6,6 +6,7 @@ import { findNode, followedPlace, PANEL_MODS, type LayoutNode, type PanelId } fr
 import { closeTab } from "./close-tab.ts";
 import { tabName } from "./pane-names.ts";
 import { rename, spaceName } from "./space-names.ts";
+import { openCleanPicker } from "./clean-workspaces.ts";
 import {
   spaces,
   panes,
@@ -14,13 +15,20 @@ import {
   theme,
   window,
   shared,
+  setShared,
   layout,
   nextCommand,
   exec,
   watchFolder,
+  props,
 } from "herdr";
 
 import type { SpaceInfo } from "herdr";
+
+// The clean layout (props `variant: "clean"`) keeps its own panel memory, so it starts closed.
+const isClean = () => props()?.variant === "clean";
+// When someone last showed or hid the clean rail themselves (the key, the header chip, a menu).
+const RAIL_USER_CHOICE = "frantss.clean.railUserChoice";
 
 // Git's lock files come and go with every git command; counting on them alone never ends.
 const meaningful = (paths: string[]) =>
@@ -54,11 +62,16 @@ export default class Toolbar extends View {
       if (enabledPanels().includes("changes") && !this.watchesFollowedPlace())
         this.countChanges(cx);
     });
-    this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
-    // "rename" (F2 in this layout, keys.json): rename the current tab; "rename-space" (shift-F2): its space.
+    // "rename" (F2 in this layout, keys.json): rename the current tab; "rename-space" (shift-F2): its
+    // space. The clean layout adds "toggle-rail" and "workspaces" (its picker).
     cx.spawn(async () => {
       for (;;) {
         const command = await nextCommand();
+        if (command === "toggle-rail") {
+          setShared(RAIL_USER_CHOICE, Date.now());
+          run("layout.toggle", { id: "clean-rail" });
+        }
+        if (command === "workspaces") openCleanPicker();
         const space = spaces().find((s) => s.active),
           tab = space?.tabs.find((c) => c.active);
         if (command === "rename" && tab)
@@ -84,15 +97,18 @@ export default class Toolbar extends View {
   }
 
   // The side panel is remembered per space: switching shows that space's choice
-  // (closed if it never had one), and opening or closing it records it.
-  syncPanel(space: SpaceInfo, panel: LayoutNode, enabled: string[]) {
+  // (closed if it never had one), and opening or closing it records it. The clean layout keeps its
+  // own memory ("panels.clean") and applies it from the first space too, so it starts closed.
+  syncPanel(space: SpaceInfo, panel: LayoutNode, enabled: string[], clean = false) {
     if (!space || !panel) return;
+    const storage = clean ? "panels.clean" : "panels";
+    this.panels ??= JSON.parse(localStorage.getItem(storage) ?? "{}");
     const now = panel.hidden ? null : (panel.active ?? null);
     if (space.id !== this.space) {
       const first = this.space === undefined;
       this.space = space.id;
       this.pending = null;
-      if (!(first && !(space.id in this.panels))) {
+      if (clean || !(first && !(space.id in this.panels))) {
         const stored = this.panels[space.id] ?? null,
           want = enabled.includes(stored) ? stored : null;
         if (want !== now) {
@@ -112,7 +128,7 @@ export default class Toolbar extends View {
     }
     if (this.panels[space.id] === now) return;
     this.panels[space.id] = now;
-    localStorage.setItem("panels", JSON.stringify(this.panels));
+    localStorage.setItem(storage, JSON.stringify(this.panels));
   }
 
   countChanges(cx: Context) {
@@ -198,9 +214,11 @@ export default class Toolbar extends View {
       tooltip: string,
       action: (cx: Context) => unknown,
     ) => sharedButton(id, label, action, { variant: "quiet", square: true, tooltip });
-    const panel = findNode(layout() as LayoutNode, "panel");
+    const tree = layout() as LayoutNode;
+    const panel = findNode(tree, "panel");
     const enabled = enabledPanels();
-    this.syncPanel(space, panel, enabled);
+    const clean = isClean();
+    this.syncPanel(space, panel, enabled, clean);
     // Uncounted while the button is off, so turning it on counts again.
     if (!enabled.includes("changes")) this.countedPlace = null;
     else if (JSON.stringify(followedPlace()) !== this.countedPlace) this.countChanges(cx);

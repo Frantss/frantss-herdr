@@ -37,6 +37,7 @@ async function runShortcut({
     "gpui-base": { h_flex: unused, Button: { new: unused } },
     herdr: {
       spaces: () => [{ id: "s1", name: "Checkout", branch, folder, active, tabs }],
+      agents: unused,
       panes: () => panes,
       focused: () => focus,
       run: (...args) => commands.push(args),

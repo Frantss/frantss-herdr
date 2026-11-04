@@ -41,6 +41,7 @@ async function load(overrides = {}, icons: string[] = []) {
     "gpui-kit": {
       View: class {},
       div: element,
+      image: element,
       svg: (path) => {
         icons.push(path);
         return element();
@@ -92,6 +93,11 @@ async function load(overrides = {}, icons: string[] = []) {
       closeOverlay: empty,
       openOverlay: empty,
       theme: empty,
+      layout: () => null,
+      focused: () => null,
+      themes: () => [],
+      home: () => "/home",
+      nextCommand: () => new Promise<string>(() => {}),
       keys: () => [],
       terminals: () => records,
       spaces: () => [],
