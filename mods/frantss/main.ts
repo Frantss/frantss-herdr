@@ -1343,6 +1343,123 @@ export default class Frantss extends View {
       .when(Boolean(action), (e) => e.child(action));
   }
 
+  // A repository's Other worktrees row and, while `open`, the checkouts it has no space for: each
+  // opens, starts a thread or (a linked one) asks to be removed. `hide`: a control that drops the row.
+  worktreeRows(
+    t: Theme,
+    key: string,
+    groupSpaces: SpaceInfo[],
+    snapshot: WorkspaceSnapshot,
+    open: boolean,
+    toggle: (cx: Context) => unknown,
+    hide?: Element,
+  ): RailRow[] {
+    const state = this.worktrees.state(key);
+    let unopened = state?.worktrees;
+    if (unopened?.length) {
+      const { open: opened, normalize } = this.worktreeSpaces(key, snapshot, groupSpaces);
+      unopened = unopened.filter((tree) => !opened.has(normalize(tree.path)));
+    }
+    const refresh = (cx: Context) => this.refreshWorktrees(cx, key);
+    const refreshId = `worktrees-refresh-${key}`;
+    const refreshFocus = this.railFocusHandle(refreshId);
+    const removeId = `worktrees-remove-all-${key}`;
+    const removeFocus = this.railFocusHandle(removeId);
+    const refreshControl = () =>
+      this.control(
+        t,
+        refreshId,
+        state?.error ? "Retry worktree refresh" : "Refresh worktrees",
+        svg("mods/github/refresh.svg").size(10),
+        refresh,
+      ).when(Boolean(refreshFocus), (e) => e.track_focus(refreshFocus));
+    const rows: RailRow[] = [
+      {
+        id: `worktrees-${key}`,
+        lead: treeIcon(t, "mods/workspace-chrome/branch.svg"),
+        focus: this.railFocusHandle(`worktrees-${key}`),
+        controlFocus: [refreshFocus, removeFocus],
+        end: refreshControl(),
+        hoverEnd: h_flex()
+          .gap(4)
+          .items_center()
+          .child(
+            this.control(
+              t,
+              removeId,
+              "Remove all eligible worktrees…",
+              svg("mods/frantss-files/trash.svg").size(10),
+              (cx) => this.requestBulkWorktreeRemoval(key, cx),
+            ).when(Boolean(removeFocus), (e) => e.track_focus(removeFocus)),
+          )
+          .child(refreshControl())
+          .when(Boolean(hide), (e) => e.child(hide)),
+        text: "Other worktrees",
+        collapsed: !open,
+        value: state?.error
+          ? state.worktrees
+            ? "Stale"
+            : "Unavailable"
+          : unopened && String(unopened.length),
+        activate: toggle,
+      },
+    ];
+    if (!open) return rows;
+    if (!state || state.loading)
+      rows.push({
+        id: `worktrees-loading-${key}`,
+        indent: 14,
+        text: "Checking worktrees…",
+      });
+    if (unopened?.length === 0 && !state?.error)
+      rows.push({
+        id: `worktrees-empty-${key}`,
+        indent: 14,
+        text: "No other worktrees",
+      });
+    for (const tree of unopened ?? []) {
+      const id = `worktree-${JSON.stringify([key, tree.path])}`;
+      const actions = ["open", "thread", ...(!tree.main ? ["remove"] : [])];
+      const handles = actions.map((action) => this.railFocusHandle(`${id}-${action}`));
+      const open = this.control(
+        t,
+        `${id}-open`,
+        "Open worktree",
+        svg("mods/github/external-link.svg").size(10),
+        (cx) => this.openWorktree(tree, key, cx),
+      ).when(Boolean(handles[0]), (e) => e.track_focus(handles[0]));
+      const thread = this.control(t, `${id}-thread`, "New thread", "+", () =>
+        this.newWorktreeThread(tree, key),
+      ).when(Boolean(handles[1]), (e) => e.track_focus(handles[1]));
+      rows.push({
+        id,
+        focus: this.railFocusHandle(id),
+        controlFocus: handles,
+        indent: 14,
+        lead: treeIcon(t, "mods/workspace-chrome/branch.svg"),
+        text: tree.branch ?? tree.head.slice(0, 8),
+        hoverEnd: h_flex()
+          .gap(4)
+          .items_center()
+          .child(open)
+          .child(thread)
+          .when(!tree.main, (e) =>
+            e.child(
+              this.control(
+                t,
+                `${id}-remove`,
+                "Remove worktree…",
+                svg("mods/frantss-files/trash.svg").size(10),
+                (cx) => this.requestWorktreeRemoval(tree, key, cx),
+              ).when(Boolean(handles[2]), (e) => e.track_focus(handles[2])),
+            ),
+          ),
+        activate: (cx) => this.openWorktree(tree, key, cx),
+      });
+    }
+    return rows;
+  }
+
   // A small "+" in the rail; it doesn't select the row it sits on.
   plus(t: Theme, id: string, tooltip: string, onClick: (cx: Context) => unknown, owner?: string) {
     return this.control(t, id, tooltip, "+", onClick, owner);
@@ -1795,116 +1912,20 @@ export default class Frantss extends View {
     const unsaved = open.filter((group) => !savedKeys.has(group.key));
     const colors = this.colorWorkspaces([...savedKeys, ...unsaved.map((group) => group.key)]);
     const spaceById = new Map(all.map((s) => [s.id, s]));
-    const worktreeRows = (g: SpaceGroup): RailRow[] => {
-      if (!g.repo || collapsed.includes("spaces")) return [];
-      const open = collapsed.includes(`worktrees:${g.key}`);
-      const state = this.worktrees.state(g.key);
-      let unopened = state?.worktrees;
-      if (unopened?.length) {
-        const { open: opened, normalize } = this.worktreeSpaces(g.key, snapshot, g.spaces);
-        unopened = unopened.filter((tree) => !opened.has(normalize(tree.path)));
-      }
-      const refresh = (cx: Context) => this.refreshWorktrees(cx, g.key);
-      const refreshId = `worktrees-refresh-${g.key}`;
-      const refreshFocus = this.railFocusHandle(refreshId);
-      const removeId = `worktrees-remove-all-${g.key}`;
-      const removeFocus = this.railFocusHandle(removeId);
-      const refreshControl = () =>
-        this.control(
-          t,
-          refreshId,
-          state?.error ? "Retry worktree refresh" : "Refresh worktrees",
-          svg("mods/github/refresh.svg").size(10),
-          refresh,
-        ).when(Boolean(refreshFocus), (e) => e.track_focus(refreshFocus));
-      const rows: RailRow[] = [
-        {
-          id: `worktrees-${g.key}`,
-          lead: branchIcon(),
-          focus: this.railFocusHandle(`worktrees-${g.key}`),
-          controlFocus: [refreshFocus, removeFocus],
-          end: refreshControl(),
-          hoverEnd: h_flex()
-            .gap(4)
-            .items_center()
-            .child(
-              this.control(
-                t,
-                removeId,
-                "Remove all eligible worktrees…",
-                svg("mods/frantss-files/trash.svg").size(10),
-                (cx) => this.requestBulkWorktreeRemoval(g.key, cx),
-              ).when(Boolean(removeFocus), (e) => e.track_focus(removeFocus)),
-            )
-            .child(refreshControl()),
-          text: "Other worktrees",
-          collapsed: !open,
-          value: state?.error
-            ? state.worktrees
-              ? "Stale"
-              : "Unavailable"
-            : unopened && String(unopened.length),
-          activate: (cx) => {
-            toggleCollapsed(`worktrees:${g.key}`);
-            this.refreshWorktrees(cx);
-          },
-        },
-      ];
-      if (!open) return rows;
-      if (!state || state.loading)
-        rows.push({
-          id: `worktrees-loading-${g.key}`,
-          indent: 14,
-          text: "Checking worktrees…",
-        });
-      if (unopened?.length === 0 && !state?.error)
-        rows.push({
-          id: `worktrees-empty-${g.key}`,
-          indent: 14,
-          text: "No other worktrees",
-        });
-      for (const tree of unopened ?? []) {
-        const id = `worktree-${JSON.stringify([g.key, tree.path])}`;
-        const actions = ["open", "thread", ...(!tree.main ? ["remove"] : [])];
-        const handles = actions.map((action) => this.railFocusHandle(`${id}-${action}`));
-        const open = this.control(
-          t,
-          `${id}-open`,
-          "Open worktree",
-          svg("mods/github/external-link.svg").size(10),
-          (cx) => this.openWorktree(tree, g.key, cx),
-        ).when(Boolean(handles[0]), (e) => e.track_focus(handles[0]));
-        const thread = this.control(t, `${id}-thread`, "New thread", "+", () =>
-          this.newWorktreeThread(tree, g.key),
-        ).when(Boolean(handles[1]), (e) => e.track_focus(handles[1]));
-        rows.push({
-          id,
-          focus: this.railFocusHandle(id),
-          controlFocus: handles,
-          indent: 14,
-          lead: branchIcon(),
-          text: tree.branch ?? tree.head.slice(0, 8),
-          hoverEnd: h_flex()
-            .gap(4)
-            .items_center()
-            .child(open)
-            .child(thread)
-            .when(!tree.main, (e) =>
-              e.child(
-                this.control(
-                  t,
-                  `${id}-remove`,
-                  "Remove worktree…",
-                  svg("mods/frantss-files/trash.svg").size(10),
-                  (cx) => this.requestWorktreeRemoval(tree, g.key, cx),
-                ).when(Boolean(handles[2]), (e) => e.track_focus(handles[2])),
-              ),
-            ),
-          activate: (cx) => this.openWorktree(tree, g.key, cx),
-        });
-      }
-      return rows;
-    };
+    const worktreeRows = (g: SpaceGroup): RailRow[] =>
+      !g.repo || collapsed.includes("spaces")
+        ? []
+        : this.worktreeRows(
+            t,
+            g.key,
+            g.spaces,
+            snapshot,
+            collapsed.includes(`worktrees:${g.key}`),
+            (cx) => {
+              toggleCollapsed(`worktrees:${g.key}`);
+              this.refreshWorktrees(cx);
+            },
+          );
     const groupRows = (g: SpaceGroup, w: NamedWorkspace) => [
       groupRow(g, w),
       ...(workspaceClosed(g) ? [] : [...g.spaces.flatMap(withTabs), ...worktreeRows(g)]),
@@ -2244,23 +2265,26 @@ export default class Frantss extends View {
       .child(
         this.header(t, { id: "closed", title: "Recently closed", count: rows.length, collapsed }),
       )
-      .when(!collapsed, (e) =>
-        e.child(
+      .when(!collapsed, (e) => e.child(this.cappedRows(t, "frantss-closed", rows)));
+  }
+
+  // At most five rows, then they scroll on their own.
+  cappedRows(t: Theme, id: string, rows: RailRow[]) {
+    return (
+      v_flex()
+        .id(id)
+        // A scroll container needs a definite height; max_h alone never scrolls.
+        .h(Math.min(rows.length, 5) * (RAIL.row + RAIL.rowGap) - RAIL.rowGap)
+        .flex_none()
+        .overflow_y_scrollbar()
+        // flex_none keeps the rows at full height, so they overflow the cap instead of shrinking into it.
+        .child(
           v_flex()
-            .id("frantss-closed")
-            // A scroll container needs a definite height; max_h alone never scrolls.
-            .h(Math.min(rows.length, 5) * (RAIL.row + RAIL.rowGap) - RAIL.rowGap)
             .flex_none()
-            .overflow_y_scrollbar()
-            // flex_none keeps the rows at full height, so they overflow the cap instead of shrinking into it.
-            .child(
-              v_flex()
-                .flex_none()
-                .gap(RAIL.rowGap)
-                .children(rows.map((r) => this.row(t, r))),
-            ),
-        ),
-      );
+            .gap(RAIL.rowGap)
+            .children(rows.map((r) => this.row(t, r))),
+        )
+    );
   }
 
   // Herdr's own sidebar footer, in the rail's row style: it stays below the scrolling sections.
