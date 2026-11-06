@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { defineConfig } from "vite-plus";
 import { appHome, outputRoot, packageRoot } from "./scripts/paths.ts";
 import { pruneOutput } from "./scripts/prune.ts";
@@ -37,10 +38,23 @@ export default defineConfig({
         from: "node_modules/material-icon-theme/dist/material-icons.json",
         to: "dist/mods/frantss-files",
       },
+      {
+        from: "node_modules/material-icon-theme/icons/*.svg",
+        to: "dist/mods/frantss-bench/icons",
+      },
+      {
+        from: "node_modules/material-icon-theme/dist/material-icons.json",
+        to: "dist/mods/frantss-bench",
+      },
     ],
+    hooks: {
+      "build:prepare": () => {
+        if (existsSync(outputRoot)) refreshInstall(outputRoot, appHome, packageRoot);
+      },
+    },
     onSuccess: () => {
       pruneOutput(outputRoot, packageRoot);
-      refreshInstall(outputRoot, appHome);
+      refreshInstall(outputRoot, appHome, packageRoot);
     },
   },
   test: {

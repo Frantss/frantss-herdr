@@ -7,7 +7,6 @@ import {
   symlinkSync,
   writeFileSync,
   lstatSync,
-  lutimesSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,32 +32,116 @@ function fixture(t) {
   return { root, home };
 }
 
-test("forwards layout edits to the installed links", (t) => {
+test("refresh converts legacy layout links and installs changed owned mods", (t) => {
   const { root, home } = fixture(t);
-  lutimesSync(join(home, "layouts/personal.json"), new Date(0), new Date(0));
-  assert.equal(forwardChange(root, home, "layouts/personal.json"), true);
-  assert.ok(lstatSync(join(home, "layouts/personal.json")).mtimeMs > 0);
-  assert.ok(lstatSync(join(home, "layouts/personal.json")).isSymbolicLink());
+  writeFileSync(join(root, "mods/personal/main.js"), "uses layout.set");
+  refreshInstall(root, home);
+  assert.ok(lstatSync(join(home, "layouts/personal.json")).isFile());
+  assert.equal(readFileSync(join(home, "mods/personal/main.js"), "utf8"), "uses layout.set");
+  writeFileSync(join(home, "layouts/personal.json"), '{"font_size":19}');
+  refreshInstall(root, home);
+  assert.equal(readFileSync(join(home, "layouts/personal.json"), "utf8"), '{"font_size":19}');
+  assert.equal(readFileSync(join(root, "layouts/personal.json"), "utf8"), "{}");
 });
 
-test("ignores mods, session data, unlinked layouts and foreign links", (t) => {
+test("theme forwarding ignores application data and never follows foreign links", (t) => {
   const { root, home } = fixture(t);
-  for (const filename of ["shared.json", "mods/personal/main.js", "layouts/missing.json"])
+  writeFileSync(join(home, "shared.json"), '{"personal":"state"}');
+  writeFileSync(join(root, "themes/personal.json"), '{"colors":{"accent":"first"}}');
+  symlinkSync(join(root, "themes/personal.json"), join(home, "themes/personal.json"));
+  writeFileSync(join(root, "themes/personal.json"), '{"colors":{"accent":"second"}}');
+  assert.equal(forwardChange(root, home, "themes/personal.json"), true);
+  assert.equal(
+    readFileSync(join(home, "themes/personal.json"), "utf8"),
+    '{"colors":{"accent":"second"}}',
+  );
+  for (const filename of ["shared.json", "mods/personal/main.js", "layouts/personal.json"])
     assert.equal(forwardChange(root, home, filename), false);
-  rmSync(join(home, "layouts/personal.json"));
-  symlinkSync(join(root, "somewhere-else.json"), join(home, "layouts/personal.json"));
-  assert.equal(forwardChange(root, home, "layouts/personal.json"), false);
+  rmSync(join(home, "themes/personal.json"));
+  writeFileSync(join(root, "foreign.json"), '{"foreign":true}');
+  symlinkSync(join(root, "foreign.json"), join(home, "themes/personal.json"));
+  assert.equal(forwardChange(root, home, "themes/personal.json"), false);
+  assert.equal(readFileSync(join(home, "themes/personal.json"), "utf8"), '{"foreign":true}');
+  assert.equal(readFileSync(join(home, "shared.json"), "utf8"), '{"personal":"state"}');
 });
 
 test("successful build copies changed owned mods and skips foreign ones", (t) => {
   const { root, home } = fixture(t);
-  assert.equal(refreshInstall(root, home), 1);
+  refreshInstall(root, home);
   writeFileSync(join(root, "mods/personal/main.js"), "second");
   mkdirSync(join(root, "mods/foreign"));
   mkdirSync(join(home, "mods/foreign"));
   writeFileSync(join(root, "mods/foreign/main.js"), "ours");
   writeFileSync(join(home, "mods/foreign/main.js"), "theirs");
-  assert.equal(refreshInstall(root, home), 2);
+  refreshInstall(root, home);
   assert.equal(readFileSync(join(home, "mods/personal/main.js"), "utf8"), "second");
   assert.equal(readFileSync(join(home, "mods/foreign/main.js"), "utf8"), "theirs");
+});
+
+test("a foreign layout aborts refresh before a changed mod can activate", (t) => {
+  const { root, home } = fixture(t);
+  writeFileSync(join(root, "mods/personal/main.js"), "must not activate");
+  rmSync(join(home, "layouts/personal.json"));
+  const foreign = join(root, "foreign.json");
+  writeFileSync(foreign, '{"font":"Foreign"}');
+  symlinkSync(foreign, join(home, "layouts/personal.json"));
+  assert.throws(() => refreshInstall(root, home), /Already linked elsewhere/);
+  assert.equal(readFileSync(join(home, "mods/personal/main.js"), "utf8"), "first");
+  assert.equal(readFileSync(foreign, "utf8"), '{"font":"Foreign"}');
+  assert.ok(lstatSync(join(home, "layouts/personal.json")).isSymbolicLink());
+});
+
+test("refresh honors shipped-mod protection before migrating any layout", (t) => {
+  const { root, home } = fixture(t);
+  writeFileSync(join(home, "installed.json"), '{"personal":{}}');
+  writeFileSync(join(root, "mods/personal/main.js"), "must not activate");
+  assert.throws(() => refreshInstall(root, home), /shipped mod/);
+  assert.ok(lstatSync(join(home, "layouts/personal.json")).isSymbolicLink());
+  assert.equal(readFileSync(join(home, "mods/personal/main.js"), "utf8"), "first");
+  assert.equal(readFileSync(join(home, "installed.json"), "utf8"), '{"personal":{}}');
+});
+
+test("refresh preserves native look and session files while advancing structure and untouched defaults", (t) => {
+  const { root, home } = fixture(t);
+  refreshInstall(root, home);
+  const state = {
+    "shared.json": '{"terminal":"t42"}',
+    "layouts/personal.state": '{"panes":["t42"]}',
+    "layouts/personal.state.json": '{"cursor":7}',
+  };
+  for (const [name, text] of Object.entries(state)) writeFileSync(join(home, name), text);
+  writeFileSync(
+    join(home, "layouts/personal.json"),
+    '{"colors":{"accent":"personal"},"font_size":19}',
+  );
+  writeFileSync(
+    join(root, "layouts/personal.json"),
+    '{"type":"column","children":[{"id":"new"}],"colors":{"accent":"default","selected":"new"},"font_size":13,"ui_font":"New UI"}',
+  );
+  writeFileSync(join(root, "mods/personal/main.js"), "updated");
+  refreshInstall(root, home);
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "layouts/personal.json"), "utf8")), {
+    type: "column",
+    children: [{ id: "new" }],
+    colors: { accent: "personal", selected: "new" },
+    font_size: 19,
+    ui_font: "New UI",
+  });
+  for (const [name, text] of Object.entries(state))
+    assert.equal(readFileSync(join(home, name), "utf8"), text);
+  assert.equal(readFileSync(join(home, "mods/personal/main.js"), "utf8"), "updated");
+});
+
+test("source-to-output watch migration requires the explicit previous package root", (t) => {
+  const { root, home } = fixture(t);
+  const output = join(root, "dist");
+  for (const group of ["layouts", "mods", "themes"])
+    mkdirSync(join(output, group), { recursive: true });
+  writeFileSync(join(output, "layouts/personal.json"), '{"type":"column"}');
+  assert.throws(() => refreshInstall(output, home), /Already linked elsewhere/);
+  refreshInstall(output, home, root);
+  assert.ok(lstatSync(join(home, "layouts/personal.json")).isFile());
+  assert.deepEqual(JSON.parse(readFileSync(join(home, "layouts/personal.json"), "utf8")), {
+    type: "column",
+  });
 });

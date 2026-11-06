@@ -1,0 +1,120 @@
+{
+  "id": "frantss-bench",
+  "type": "row",
+  "terminal_menu": "frantss-menu",
+  "titlebar": "none",
+  "traffic_lights": [8, 16],
+  "background": "chrome",
+  "font": "JetBrainsMono Nerd Font Mono",
+  "font_size": 13,
+  "ui_font": "Geist",
+  "terminal_padding": [20, 10],
+  "terminal_opacity": 0,
+  "preview": "mods/frantss-bench/preview.svg",
+  "resizable": false,
+  "children": [
+    {
+      "id": "bench-projects",
+      "type": "block",
+      "content": { "mod": "frantss-bench", "props": { "role": "projects" } },
+      "size": { "px": 68 },
+      "window_drag": true
+    },
+    {
+      "id": "bench-project",
+      "type": "column",
+      "background": "surface",
+      "radius": 10,
+      "padding": [0, 8],
+      "resizable": false,
+      "children": [
+        {
+          "id": "bench-worktrees",
+          "type": "block",
+          "content": { "mod": "frantss-bench", "props": { "role": "worktrees" } },
+          "size": { "px": 50 },
+          "window_drag": true
+        },
+        {
+          "id": "bench-worktree",
+          "type": "column",
+          "background": "chrome",
+          "radius": 10,
+          "resizable": false,
+          "children": [
+            {
+              "id": "bench-tabs",
+              "type": "block",
+              "content": { "mod": "frantss-bench", "props": { "role": "tabs" } },
+              "size": { "px": 46 }
+            },
+            {
+              "id": "bench-subnav",
+              "type": "block",
+              "content": { "mod": "frantss-bench", "props": { "role": "subnav" } },
+              "size": { "px": 40 }
+            },
+            {
+              "id": "bench-view",
+              "type": "block",
+              "content": { "mod": "frantss-bench", "props": { "role": "view" } },
+              "min": 120
+            },
+            {
+              "id": "bench-drawer-slot",
+              "type": "column",
+              "padding": 6,
+              "size": { "px": 244 },
+              "hidden": true,
+              "resizable": false,
+              "children": [
+                {
+                  "id": "bench-drawer-panel",
+                  "type": "column",
+                  "background": "surface",
+                  "border": { "width": 1, "color": "border" },
+                  "radius": 10,
+                  "padding": 1,
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "bench-drawer",
+                      "type": "block",
+                      "content": { "mod": "frantss-bench", "props": { "role": "drawer" } },
+                      "size": { "px": 40 }
+                    },
+                    {
+                      "id": "bench-terminal",
+                      "type": "column",
+                      "children": [],
+                      "min": 80,
+                      "hidden": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "bench-decision",
+              "type": "block",
+              "content": { "mod": "frantss-bench", "props": { "role": "decision" } },
+              "size": { "px": 46 },
+              "hidden": true
+            }
+          ]
+        },
+        {
+          "id": "bench-gutter",
+          "type": "block",
+          "content": { "mod": "frantss-bench", "props": { "role": "gutter" } },
+          "size": { "px": 8 },
+          "window_drag": true
+        }
+      ]
+    }
+  ],
+  "theme": {
+    "light": "frantss-clean-light",
+    "dark": "frantss-clean-dark"
+  }
+}
