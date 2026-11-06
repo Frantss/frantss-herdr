@@ -1,7 +1,9 @@
-// The bench's state that its blocks share (Herdr's shared state, kept across restarts): what each
-// worktree shows (its selected agent or terminal tab, subtab, drawer, file and change), reviewed
-// changes, the notes you sent agents about lines (read only now), and a revision the refresher
-// raises when the checkout changes on disk, which makes every block read it again.
+// The bench's state that its blocks share (Herdr's shared state, kept across restarts in this
+// profile): what each worktree shows (its selected agent or terminal tab, subtab, drawer, file and
+// change), reviewed changes, the notes you sent agents about lines (read only now), a revision the
+// refresher raises when the checkout changes on disk (which makes every block read it again), and
+// the Bench's own preferences and settings dialog: appearance, agent names, and when each agent
+// was first seen waiting on you.
 import { setShared, shared } from "herdr";
 import { visit } from "./navigation.ts";
 
@@ -199,4 +201,93 @@ export const revision = (place: Place | null) =>
 export function bumpRevision(place: Place) {
   const all = (shared(REVISION) as Record<string, number> | null) ?? {};
   setShared(REVISION, { ...all, [place.key]: (all[place.key] ?? 0) + 1 });
+}
+
+// The settings dialog (settings.ts): its selected tab and, on Workspaces, the selected workspace
+// (a clean workspace key, see clean-workspaces.ts).
+export const SETTINGS_TABS = ["workspaces", "agents", "appearance"] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
+export interface SettingsView {
+  tab: SettingsTab;
+  workspace: string | null;
+}
+const SETTINGS = "frantss-bench.settings";
+
+export const isSettingsTab = (tab: unknown): tab is SettingsTab =>
+  (SETTINGS_TABS as readonly unknown[]).includes(tab);
+
+export function settingsView(): SettingsView {
+  const stored = (shared(SETTINGS) as Partial<SettingsView> | null) ?? {};
+  return {
+    tab: isSettingsTab(stored.tab) ? stored.tab : "workspaces",
+    workspace: stored.workspace ?? null,
+  };
+}
+
+export const updateSettings = (change: Partial<SettingsView>) =>
+  setShared(SETTINGS, { ...settingsView(), ...change });
+
+// The Bench's appearance (Flow 6.3) as the mod draws it. `accent` null follows the theme's own
+// accent (#a78bfa in dark); ui.ts derives the accent edge, focus ring, selected tint and accent
+// foreground from it. The theme and interface font live in the layout file instead (look.ts).
+export interface Appearance {
+  accent: string | null;
+  codeFont: string;
+  codeFontSize: number;
+}
+export const DEFAULT_APPEARANCE: Appearance = {
+  accent: null,
+  codeFont: "Geist Mono",
+  codeFontSize: 13,
+};
+const APPEARANCE = "frantss-bench.appearance";
+
+export const isHexColor = (text: string) => /^#[0-9a-f]{6}$/i.test(text);
+
+export const appearance = (): Appearance => ({
+  ...DEFAULT_APPEARANCE,
+  ...(shared(APPEARANCE) as Partial<Appearance> | null),
+});
+
+// Every Bench block draws again with the change. An accent must be "#rrggbb" (or null).
+export function setAppearance(change: Partial<Appearance>) {
+  if (change.accent != null && !isHexColor(change.accent))
+    throw new RangeError(`An accent is a #rrggbb color, not "${change.accent}"`);
+  const accent = change.accent?.toLowerCase();
+  setShared(APPEARANCE, { ...appearance(), ...change, ...(accent ? { accent } : {}) });
+}
+
+// Names for new agents (Flow 6.1, 6.2): the chosen list's id (agent-names.ts NAME_LISTS, or
+// "custom"), null for none (agents keep their program's name), and the person's own list.
+export interface NamePrefs {
+  list: string | null;
+  custom: string[];
+}
+const NAMES = "frantss-bench.agentNames";
+
+export const namePrefs = (): NamePrefs => ({
+  list: null,
+  custom: [],
+  ...(shared(NAMES) as Partial<NamePrefs> | null),
+});
+
+export const setNamePrefs = (change: Partial<NamePrefs>) =>
+  setShared(NAMES, { ...namePrefs(), ...change });
+
+// When the Bench first saw each agent waiting on you, by its full terminal address: the decision
+// queue's order and wait age come from this app-local observation, never from a guessed request
+// time. Shared state: write it from a task after render has yielded, never during render.
+const DECISIONS_SEEN = "frantss-bench.decisionsSeen";
+
+export const decisionsSeen = () => (shared(DECISIONS_SEEN) as Record<string, number> | null) ?? {};
+
+// Keeps exactly the agents in `waiting` (pass ones on an unreachable machine too, to keep their
+// time): each keeps its first time, a new one gets `now`. Writes only when that changes.
+export function observeDecisions(waiting: string[], now = Date.now()) {
+  const seen = decisionsSeen(),
+    next = Object.fromEntries(waiting.map((address) => [address, seen[address] ?? now]));
+  const same =
+    Object.keys(seen).length === Object.keys(next).length &&
+    waiting.every((address) => seen[address] === next[address]);
+  if (!same) setShared(DECISIONS_SEEN, next);
 }

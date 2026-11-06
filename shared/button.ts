@@ -21,7 +21,7 @@ export interface ButtonOptions {
 const HEIGHT = { dense: 20, compact: 24, regular: 34 };
 const PADDING = { dense: 6, compact: 8, regular: 12 };
 // The site's darker bottom edge under primary buttons; no theme color holds it.
-export const ACCENT_EDGE = { dark: "#7c5fd6", light: "#4c1d95" } as const;
+const ACCENT_EDGE = { dark: "#7c5fd6", light: "#4c1d95" } as const;
 
 export function button(
   id: string,

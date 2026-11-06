@@ -6,7 +6,8 @@ import type { Context, Element, FocusHandle } from "gpui-kit";
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import type { PaneInfo } from "herdr";
-import { openOverlay, panes } from "herdr";
+import { panes } from "herdr";
+import { keepAndCommit } from "./chat.ts";
 import {
   activeSpace,
   activeWorktree,
@@ -145,19 +146,6 @@ export class Drawer {
         }),
       );
   }
-}
-
-// Keep and commit opens the commit popup with the agent's changes; Send back and Reply (shell.ts)
-// go to the selected agent's composer.
-export function keepAndCommit(wt: Worktree) {
-  if (!wt.agent) return;
-  openOverlay({
-    mod: "frantss-bench",
-    kind: "dialog",
-    width: 560,
-    height: 460,
-    props: { role: "commit", space: wt.space.id, agent: wt.agent.address },
-  });
 }
 
 export function decisionText(wt: Worktree, decision: Decision) {

@@ -13,7 +13,7 @@ import { fileColors, type DiffFile } from "./data.ts";
 import type { Span } from "./highlight.ts";
 import type { LineNote, Place } from "./store.ts";
 import { Loader } from "./track.ts";
-import { colors, MONO, NERD, tokens } from "./ui.ts";
+import { codeFont, colors, NERD, tokens } from "./ui.ts";
 
 // A changed file's name color and chip: amber modified, green new, red deleted.
 export function changeLook(file: DiffFile | null | undefined) {
@@ -132,7 +132,7 @@ export class CodeView {
     const t = colors(),
       long = text.length > SHOWN_LENGTH,
       plain = strong ? t.foreground : t.muted,
-      line = div().flex().flex_none().whitespace_nowrap().font_family(MONO).text_size(13);
+      line = div().flex().flex_none().whitespace_nowrap().font_family(codeFont()).text_size(13);
     if (!long && spans?.some((span) => span.color !== undefined)) {
       const syntax = tokens().syntax;
       if (spans.map((span) => span.text).join("") === text)
@@ -152,7 +152,7 @@ export class CodeView {
       .w(40)
       .flex_none()
       .text_right()
-      .font_family(MONO)
+      .font_family(codeFont())
       .text_size(12)
       .text_color(color)
       .child(text);
@@ -204,7 +204,7 @@ export class CodeView {
             div()
               .w(8)
               .flex_none()
-              .font_family(MONO)
+              .font_family(codeFont())
               .text_size(13)
               .text_color(removed ? d.diffDel : d.diffAdd)
               .child(removed ? "−" : added ? "+" : ""),
@@ -243,7 +243,7 @@ export class CodeView {
         el.child(
           div()
             .flex_none()
-            .font_family(MONO)
+            .font_family(codeFont())
             .text_size(12)
             .text_color(author.color ?? t.muted)
             .child(author.label),
@@ -411,7 +411,7 @@ export function codeHead(
         .min_w(0)
         .flex_shrink(1)
         .truncate()
-        .font_family(MONO)
+        .font_family(codeFont())
         .text_size(12)
         .text_color(tone ?? t.foreground)
         .child(path),

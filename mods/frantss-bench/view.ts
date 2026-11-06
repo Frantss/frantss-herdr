@@ -1,11 +1,12 @@
 // The selected subtab's view in the worktree card: Chat or Files. It holds the keyboard letters
 // the design's buttons show (K keep change, Y keep and commit, N send back, R reply, E edit, A
-// start an agent) while the view itself has the keyboard, never while you type in a field.
+// start an agent) while the view itself has the keyboard, never while you type in a field. In
+// Chat, the question card shown gets every key first (ChatView.questionKey); in Files, the tree
+// gets the keys the letters leave (FilesView.key).
 import type { AsyncContext, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
 import { div } from "gpui-kit";
 import { notify } from "herdr";
-import { keepAndCommit } from "./bars.ts";
-import { ChatView } from "./chat.ts";
+import { ChatView, keepAndCommit } from "./chat.ts";
 import { FilesView } from "./files.ts";
 import {
   activeSpace,
@@ -135,6 +136,9 @@ export class BenchView {
       else if (command === "close-code") updateWorktree(wt.space.id, () => ({ code: null }));
       else if (command === "earlier")
         updateWorktree(wt.space.id, (view) => ({ earlier: !view.earlier }));
+      else if (command.startsWith("question:") && wt.sub === "chat")
+        this.chat.questionKey(wt, command.slice("question:".length));
+      else if (command === "stop" && wt.sub === "chat") this.chat.stop(wt);
       cx.notify();
     });
   }
@@ -146,7 +150,12 @@ export class BenchView {
     const handled = () => cx.stop_propagation();
     const key = event.key,
       reviewing = wt.sub === "files" && wt.view.filter === "changed";
-    if (reviewing && key === "k") {
+    if (key === "escape" && wt.sub === "chat" && wt.view.code) {
+      updateWorktree(wt.space.id, () => ({ code: null }));
+      handled();
+    } else if (wt.sub === "chat" && this.chat.questionKey(wt, key)) {
+      handled();
+    } else if (reviewing && key === "k") {
       this.files.keep(wt, this.data);
       handled();
     } else if (key === "y" && decision?.kind === "review") {
@@ -165,9 +174,6 @@ export class BenchView {
       handled();
     } else if (key === "a" && !wt.agents.length) {
       selectNewAgent(wt);
-      handled();
-    } else if (key === "escape" && wt.sub === "chat" && wt.view.code) {
-      updateWorktree(wt.space.id, () => ({ code: null }));
       handled();
     }
     cx.notify();

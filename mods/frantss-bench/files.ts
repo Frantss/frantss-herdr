@@ -60,7 +60,18 @@ import {
   type Place,
 } from "./store.ts";
 import { Loader } from "./track.ts";
-import { colors, control, icon, isDark, keyButton, MONO, panel, tokens, type Theme } from "./ui.ts";
+import {
+  codeFont,
+  codeFontSize,
+  colors,
+  control,
+  icon,
+  isDark,
+  keyButton,
+  panel,
+  tokens,
+  type Theme,
+} from "./ui.ts";
 
 const ROW = 24;
 const STEP = ROW + 1;
@@ -246,8 +257,8 @@ export class FilesView {
       state: EditorState.new({
         value: model.text,
         language: LANGUAGES[extension],
-        font_family: MONO,
-        font_size: 13,
+        font_family: codeFont(),
+        font_size: codeFontSize(),
         soft_wrap: false,
       }),
       saving: false,
@@ -411,7 +422,7 @@ export class FilesView {
               .child(
                 div()
                   .flex_none()
-                  .font_family(MONO)
+                  .font_family(codeFont())
                   .text_size(11)
                   .text_color(file.add ? d.added : t.dim)
                   .child(`+${file.add}`),
@@ -419,7 +430,7 @@ export class FilesView {
               .child(
                 div()
                   .flex_none()
-                  .font_family(MONO)
+                  .font_family(codeFont())
                   .text_size(11)
                   .text_color(file.del ? d.removed : t.dim)
                   .child(`−${file.del}`),
@@ -436,7 +447,7 @@ export class FilesView {
                 .bg(look.bg)
                 .items_center()
                 .justify_center()
-                .font_family(MONO)
+                .font_family(codeFont())
                 .text_size(11)
                 .text_color(look.tone)
                 .child(look.chip),

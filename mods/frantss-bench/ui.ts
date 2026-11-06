@@ -1,31 +1,90 @@
 // The bench's drawing parts: theme colors by name with the design's own tokens, its icons, Nerd
 // Font glyphs and status glyphs, and the controls every pressable thing is built from (keyboard
 // reachable, with a visible focus ring).
+//
+// Theme names hold the design's dark tokens (themes/frantss-clean-dark.json): chrome, surface,
+// popover, hover, selected, border, input (border-strong), foreground (text), muted, dim, accent
+// and accent_foreground. The status colors are working, done (unread), blocked and idle.
 import type { Color, Context, Element } from "gpui-kit";
 import { div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import type { Program, Status } from "herdr";
 import { settings, theme } from "herdr";
-import { ACCENT_EDGE } from "./button.ts";
+import { presetColor, WORKSPACE_PRESETS } from "./clean-colors.ts";
+import { appearance } from "./store.ts";
 
 export type Theme = Record<string, Color>;
 export const isDark = () => Boolean(settings().dark);
+
+const channels = (color: string) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+
+// `amount` (0 to 1) of `to` mixed into `from`; both "#rrggbb".
+export function mix(from: string, to: string, amount: number): Color {
+  const [a, b] = [channels(from), channels(to)],
+    mixed = a.map((value, at) => Math.round(value + (b[at] - value) * amount));
+  return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// The WCAG contrast ratio of two "#rrggbb" colors, 1 to 21.
+export function contrast(first: string, second: string) {
+  const luminance = (color: string) => {
+    const [r, g, b] = channels(color).map((value) => {
+      const unit = value / 255;
+      return unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [light, dark] = [luminance(first), luminance(second)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+const INK = "#0a0a0a";
+const PAPER = "#ffffff";
+
 // The design's status colors. They are the bench's own, so the shared theme and other layouts
-// keep theirs.
+// keep theirs. The accent is the Bench's one accent setting (store.ts appearance): unset, the
+// theme's own; chosen, it also gives the text on it (ink or paper, whichever reads better) and the
+// selected wash (6% of it on the surface, as the dark theme's #1a1822 is).
 export function colors(): Theme {
-  const dark = isDark();
+  const dark = isDark(),
+    base = theme() as Theme,
+    accent = appearance().accent as Color | null;
   return {
-    ...(theme() as Theme),
+    ...base,
     working: dark ? "#00ff88" : "#137a39",
     blocked: dark ? "#ff4757" : "#d10009",
     done: dark ? "#ffb347" : "#9a5b07",
+    ...(accent
+      ? {
+          accent,
+          accent_foreground: contrast(accent, INK) >= contrast(accent, PAPER) ? INK : PAPER,
+          selected: mix(base.surface, accent, 0.06),
+        }
+      : {}),
   };
 }
-// Interface text is the layout's Geist; code is Geist Mono; chats and terminals are the Nerd Font,
-// whose own glyphs draw their icons.
-export const MONO = "Geist Mono";
+
+// The darker edge under an accent-filled button: the accent a quarter of the way to black.
+export const accentEdge = (accent: string) => mix(accent, "#000000", 0.25);
+
+// An agent's identity colors by its name: one of the workspace presets (tile and text), the same
+// for a name on every screen.
+export function identityColor(name: string) {
+  let hash = 0;
+  for (const character of name.toLowerCase()) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  return presetColor(WORKSPACE_PRESETS[hash % WORKSPACE_PRESETS.length].id);
+}
+
+// Interface text is the layout's font (look.ts uiFont, Geist); code is the code font setting
+// (Geist Mono); chats and terminals are the Nerd Font, whose own glyphs draw their icons.
+export const codeFont = () => appearance().codeFont;
+export const codeFontSize = () => appearance().codeFontSize;
 export const NERD = "JetBrainsMono Nerd Font Mono";
 export const CLEAR: Color = "#00000000";
+
+// Corners: list rows, cards and floating panels, and pages; floating panels sit this far apart.
+export const RADIUS = { row: 6, card: 10, page: 14 } as const;
+export const PANEL_GAP = 6;
 
 export const icon = (name: string, size: number, color?: Color) => {
   const glyph = svg(`mods/frantss-bench/${name}.svg`).size(size).flex_none();
@@ -64,8 +123,6 @@ export function glyph(code: string, size: number, color: Color) {
     .text_color(color)
     .child(code);
 }
-
-export const accentEdge = () => (isDark() ? ACCENT_EDGE.dark : ACCENT_EDGE.light);
 
 // The design's change, diff and terminal colors, which the theme has no names for.
 export function tokens() {
@@ -131,7 +188,7 @@ export function panel(edge = false) {
     .bg(t.surface)
     .border_1()
     .border_color(t.border)
-    .rounded(10)
+    .rounded(RADIUS.card)
     .overflow_hidden()
     .relative()
     .when(edge, (el) => el.child(div().absolute().top_0().left_0().right_0().h(1).bg(t.accent)));
@@ -200,7 +257,7 @@ function keyChip(key: string, primary: boolean) {
     .items_center()
     .justify_center()
     .when(!primary, (el) => el.bg(t.hover))
-    .font_family(MONO)
+    .font_family(codeFont())
     .text_size(12)
     .text_color(primary ? t.accent_foreground : t.muted)
     .child(key);
@@ -241,7 +298,7 @@ export function keyButton(
     .px(8)
     .rounded(6)
     .bg(primary && !disabled ? t.accent : t.surface)
-    .border_color(primary && !disabled ? accentEdge() : t.input)
+    .border_color(primary && !disabled ? accentEdge(t.accent) : t.input)
     .when(!disabled, (el) => el.hover((s) => s.bg(primary ? `${t.accent}d9` : t.hover)))
     .focus((el) => el.border_color(primary ? t.foreground : t.accent));
 }
@@ -270,7 +327,7 @@ export function pillButton(
       .when(Boolean(key), (el) =>
         el.child(
           div()
-            .font_family(MONO)
+            .font_family(codeFont())
             .text_size(11)
             .text_color(filled ? t.accent_foreground : t.muted)
             .child(key),
@@ -284,7 +341,7 @@ export function pillButton(
     .px(12)
     .rounded(16)
     .when(filled, (el) => el.bg(t.accent))
-    .border_color(filled ? accentEdge() : t.input)
+    .border_color(filled ? accentEdge(t.accent) : t.input)
     .when(!disabled, (el) => el.hover((s) => s.bg(filled ? `${t.accent}d9` : t.hover)))
     .focus((el) => el.border_color(filled ? t.foreground : t.accent));
 }

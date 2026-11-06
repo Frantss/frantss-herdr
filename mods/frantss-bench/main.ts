@@ -2,14 +2,16 @@
 // "projects" (the left strip), "worktrees" (the worktree tabs, always shown), "tabs" (the agent and
 // terminal row), "subnav" (Chat and Files, or a full terminal's head), "view" (the selected
 // subtab), "drawer" (the terminal drawer's head), "decision" (the decision band) and "gutter" (the
-// window's bottom edge). Popups: "add" and "commit". Key commands reach every shown copy; each part
-// takes its own.
+// window's bottom edge). Overlays: "add" and "waiting" (popups), "commit" and "settings"
+// (dialogs). Key commands reach every shown copy; each part takes its own.
 import type { AsyncContext, Context, Element, FocusHandle } from "gpui-kit";
 import { View, div } from "gpui-kit";
 import { nextCommand, props, run } from "herdr";
 import { DecisionBand, Drawer } from "./bars.ts";
+import { WaitingPanel } from "./decisions.ts";
 import { AddMenu, CommitDialog } from "./popups.ts";
 import { Projects } from "./projects.ts";
+import { SettingsDialog } from "./settings.ts";
 import { Subnav } from "./subnav.ts";
 import { Tabs } from "./tabs.ts";
 import { BenchView } from "./view.ts";
@@ -52,6 +54,8 @@ const PARTS: Record<string, (cx: AsyncContext) => Part> = {
   gutter: (cx) => new Gutter(cx),
   add: (cx) => new AddMenu(cx),
   commit: (cx) => new CommitDialog(cx),
+  settings: (cx) => new SettingsDialog(cx),
+  waiting: (cx) => new WaitingPanel(cx),
 };
 
 // A folder that wasn't a checkout, or a machine that didn't answer, is asked again this often.

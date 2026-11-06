@@ -8,10 +8,10 @@ import type { AsyncContext, Color, Context, Element } from "gpui-kit";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, TextView } from "gpui-base";
 import type { AgentInfo } from "herdr";
-import { agents, appHome, exec, hc, notify, panes, spaces, terminals } from "herdr";
+import { agents, appHome, exec, hc, notify, openOverlay, panes, spaces, terminals } from "herdr";
+import { nextAgentName } from "./agent-names.ts";
 import { loadAgentTranscript, type TranscriptSnapshot } from "./agent-transcript.ts";
 import { agentArgv } from "./agent-launch.ts";
-import { keepAndCommit } from "./bars.ts";
 import { codeRows, Drafts, elapsed, errorText, textLines } from "./code.ts";
 import {
   askQuestion,
@@ -58,7 +58,7 @@ import {
   glyph,
   GLYPHS,
   icon,
-  MONO,
+  codeFont,
   NERD,
   panel,
   pillButton,
@@ -82,6 +82,19 @@ const DOCK = 736;
 const SIDE_CHAT = 600;
 const SIDE_THREAD = 552;
 
+// Keep and commit (Y) opens the commit popup with the agent's changes; Send back (N) and Reply go
+// to the selected agent's composer (shell.ts reply).
+export function keepAndCommit(wt: Worktree) {
+  if (!wt.agent) return;
+  openOverlay({
+    mod: "frantss-bench",
+    kind: "dialog",
+    width: 560,
+    height: 460,
+    props: { role: "commit", space: wt.space.id, agent: wt.agent.address },
+  });
+}
+
 export class ChatView {
   transcript = new Loader<TranscriptSnapshot>();
   model = new Loader<FileModel>();
@@ -102,6 +115,8 @@ export class ChatView {
   sendError: string | null = null;
   focusSeen = 0;
   hidden: string | null = null;
+  // The question card drawn last (its worktree, agent and question), which its keys act on.
+  drawnAsk: { space: string; agent: string; id: string } | null = null;
   // The New agent tab: the program chosen, its list, and a launch waiting for its agent.
   program: string | null = null;
   // Installed agents per machine, and machines being asked.
@@ -262,6 +277,24 @@ export class ChatView {
         cx.notify();
       }
     });
+  }
+
+  // A key for the question card shown (view.ts sends every unmodified key while Chat has the
+  // keyboard, and the `question:<key>` command, here first): Esc hides the card, to answer in a
+  // normal reply. The recorded choices are read only, so every other key goes on. Returns whether
+  // the key was taken.
+  questionKey(wt: Worktree, key: string): boolean {
+    const drawn = this.drawnAsk;
+    if (key !== "escape" || drawn?.space !== wt.space.id || drawn.agent !== wt.agent?.address)
+      return false;
+    this.hidden = drawn.id;
+    return true;
+  }
+
+  // Stop (the dock's stop button): the agent's own stop key, while it works.
+  stop(wt: Worktree) {
+    const agent = wt.agent;
+    if (agent?.status === "working") void stopTerminal(agent.address, agentName(wt, agent));
   }
 
   toolRow(
@@ -523,7 +556,7 @@ export class ChatView {
                   )
                   .child(
                     div()
-                      .font_family(MONO)
+                      .font_family(codeFont())
                       .text_size(12)
                       .text_color(t.dim)
                       .child(String(index + 1)),
@@ -551,7 +584,7 @@ export class ChatView {
               { label: "Hide the question; reply normally" },
             ),
           )
-          .child(div().text_size(12).font_family(MONO).text_color(t.dim).child("Esc"))
+          .child(div().text_size(12).font_family(codeFont()).text_color(t.dim).child("Esc"))
           .child(div().flex_1().min_w(0))
           .child(
             div()
@@ -602,6 +635,7 @@ export class ChatView {
             ? `Queue a message for ${name}`
             : `Reply to ${name}`;
     this.target = { wt, agent };
+    this.drawnAsk = asking ? { space: wt.space.id, agent: agent.address, id: ask.id } : null;
     const card = v_flex()
       .w_full()
       .rounded(18)
@@ -803,7 +837,7 @@ export class ChatView {
         h_flex()
           .gap(8)
           .items_center()
-          .child(div().font_family(MONO).text_size(12).text_color(t.muted).child("Esc"))
+          .child(div().font_family(codeFont()).text_size(12).text_color(t.muted).child("Esc"))
           .child(icon("x", 15, t.muted)),
         () => updateWorktree(wt.space.id, () => ({ code: null })),
         { label: "Close the side panel", tooltip: "Close" },
@@ -907,11 +941,14 @@ export class ChatView {
       const space = wt.space.id;
       if (!ready || this.launching.has(space) || this.tasks.key !== space) return;
       const task = this.tasks.text.trim(),
+        // The new agent's name from the chosen name list (agent-names.ts); none leaves it unnamed.
+        name = nextAgentName(),
         launch = { version: this.tasks.version, at: Date.now(), terminal: null, shown: false };
       this.launching.set(space, launch);
       cx.spawn(async (cx) => {
         try {
-          const args = { space, folder: place.root, argv: agentArgv(program.run), task },
+          const argv = agentArgv(program.run),
+            args = { space, folder: place.root, argv, task, ...(name ? { name } : {}) },
             result = await exec("env", [
               `HERDR_APP_HOME=${appHome()}`,
               "herdr-app",
@@ -960,7 +997,7 @@ export class ChatView {
                   .child(icon("git-branch", 13, t.muted))
                   .child(
                     div()
-                      .font_family(MONO)
+                      .font_family(codeFont())
                       .text_size(13)
                       .text_color(t.muted)
                       .child(wt.space.branch || wt.space.name),
@@ -1090,6 +1127,7 @@ export class ChatView {
     const t = colors(),
       place = data.place;
     this.settleLaunches(cx);
+    this.drawnAsk = null;
     if (wt.tab?.kind === "new") {
       const machine = wt.space.machine ?? "";
       if (!this.programs.has(machine) && !this.asking.has(machine)) {

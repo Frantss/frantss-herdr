@@ -20,6 +20,7 @@ import {
   spaces,
 } from "herdr";
 import { openCleanPicker, workspacePresentation } from "./clean-workspaces.ts";
+import { isBenchLayout } from "./look.ts";
 import { neighbour } from "./navigation.ts";
 import { findNode, type LayoutNode } from "./panel.ts";
 import { Refresher } from "./refresh.ts";
@@ -54,7 +55,7 @@ import {
   type Worktree,
 } from "./shell.ts";
 import { focusRequest, rememberSpace, type Place } from "./store.ts";
-import { colors, control, glyph, GLYPHS, icon, MONO, shortPath, stateIcon } from "./ui.ts";
+import { codeFont, colors, control, glyph, GLYPHS, icon, shortPath, stateIcon } from "./ui.ts";
 
 // A new terminal in the worktree's folder, as its own tab.
 export function newTerminal(wt: Worktree, folder: string | null) {
@@ -108,11 +109,6 @@ const LOOKS = {
 // Older Bench builds showed one pane of a split tab by zooming it and kept that pane here. Its zoom
 // is put back once (only while that pane is still zoomed), then the key is gone.
 const LEGACY_ZOOM = "frantss-bench.zoomed";
-
-// The shown layout is the Bench layout itself: its name and its root id. A clone keeps the root
-// id under another name and is left alone, so nothing here changes another layout.
-const benchLayout = (tree: LayoutNode | null) =>
-  shared("layout") === "frantss-bench" && tree?.id === "frantss-bench";
 
 // The worktree card's column, which holds the drawer slot after the view.
 const WORKTREE = "bench-worktree";
@@ -367,7 +363,7 @@ export class Worktrees {
     const tree = layout() as LayoutNode | null;
     // Only the Bench layout itself, and only with its worktree card (the drawer's home) present:
     // otherwise nothing here is changed or focused.
-    if (!benchLayout(tree) || !findNode(tree, WORKTREE)) return;
+    if (!isBenchLayout(tree) || !findNode(tree, WORKTREE)) return;
     const legacy = shared(LEGACY_ZOOM) as string | null;
     if (legacy) {
       if (panes().find((pane) => pane.pane === legacy)?.zoomed) run("pane.zoom", { pane: legacy });
@@ -447,7 +443,7 @@ export class Worktrees {
         .child(glyph(GLYPHS.branch, 14, space.active ? t.foreground : t.muted))
         .child(
           div()
-            .font_family(MONO)
+            .font_family(codeFont())
             .text_size(13)
             .text_color(space.active ? t.foreground : t.muted)
             .max_w(220)

@@ -10,7 +10,7 @@ import { errorText } from "./code.ts";
 import { agentPaths, type DiffFile } from "./data.ts";
 import { agentName, selectNewAgent, worktreeOf, WorktreeData } from "./shell.ts";
 import { bumpRevision, type Place } from "./store.ts";
-import { colors, control, icon, keyButton, MONO } from "./ui.ts";
+import { codeFont, colors, control, icon, keyButton } from "./ui.ts";
 import { newTerminal } from "./worktrees.ts";
 
 export class AddMenu {
@@ -261,7 +261,7 @@ export class CommitDialog {
                       .flex_1()
                       .min_w(0)
                       .truncate()
-                      .font_family(MONO)
+                      .font_family(codeFont())
                       .text_size(12)
                       .text_color(included ? t.foreground : t.dim)
                       .child(file.path),
@@ -269,7 +269,7 @@ export class CommitDialog {
                   .child(
                     div()
                       .flex_none()
-                      .font_family(MONO)
+                      .font_family(codeFont())
                       .text_size(11)
                       .text_color(t.muted)
                       .child(
