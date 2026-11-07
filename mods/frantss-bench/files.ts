@@ -38,6 +38,7 @@ import {
   type DiffFile,
   type FileModel,
 } from "./data.ts";
+import { editorLanguage } from "./editor-preview.ts";
 import { iconFile, type IconManifest } from "./icons.ts";
 import {
   agentName,
@@ -89,26 +90,6 @@ interface Project {
   limited: boolean;
   index: TreeIndex;
 }
-
-// The editor's language for a file, by its extension; unknown files are plain text.
-const LANGUAGES: Record<string, string> = {
-  ts: "typescript",
-  tsx: "tsx",
-  js: "javascript",
-  mjs: "javascript",
-  jsx: "javascript",
-  json: "json",
-  md: "markdown",
-  rs: "rust",
-  py: "python",
-  go: "go",
-  sh: "bash",
-  css: "css",
-  html: "html",
-  toml: "toml",
-  yml: "yaml",
-  yaml: "yaml",
-};
 
 interface Editing {
   key: string;
@@ -256,7 +237,7 @@ export class FilesView {
     }
     const key = JSON.stringify([place.key, model.path]);
     if (this.edits.has(key)) return;
-    const extension = model.path.slice(model.path.lastIndexOf(".") + 1).toLowerCase();
+    const syntax = tokens().syntax;
     this.edits.set(key, {
       key,
       place,
@@ -264,10 +245,23 @@ export class FilesView {
       original: model.text,
       state: EditorState.new({
         value: model.text,
-        language: LANGUAGES[extension],
+        language: editorLanguage(model.path),
         font_family: codeFont(),
         font_size: codeFontSize(),
         soft_wrap: false,
+        syntax: {
+          keyword: syntax[5],
+          string: syntax[2],
+          "string.escape": syntax[2],
+          comment: syntax[8],
+          function: syntax[4],
+          type: syntax[3],
+          number: syntax[3],
+          constant: syntax[6],
+          boolean: syntax[5],
+          operator: colors().muted,
+          punctuation: colors().muted,
+        },
       }),
       saving: false,
       error: null,
