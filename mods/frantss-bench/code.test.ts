@@ -4,6 +4,7 @@ import {
   addedFileHunk,
   codeRows,
   Drafts,
+  fileListRows,
   folderChanges,
   lineMapping,
   parseDiffMarks,
@@ -152,6 +153,16 @@ test("the tree lists folders before files and opens only open folders", () => {
     treeRows(index, new Set(["src"])).map((row) => `${"  ".repeat(row.depth)}${row.name}`),
     ["docs", "src", "  lib", "  b.ts", "README.md"],
   );
+});
+
+test("the flat file list keeps each full path once and distinguishes duplicate names", () => {
+  const rows = fileListRows(["src/a.ts", "README.md", "test/a.ts", "src/a.ts"]);
+  assert.deepEqual(rows, [
+    { path: "README.md", name: "README.md", directory: "", depth: 0, folder: false, open: false },
+    { path: "src/a.ts", name: "a.ts", directory: "src", depth: 0, folder: false, open: false },
+    { path: "test/a.ts", name: "a.ts", directory: "test", depth: 0, folder: false, open: false },
+  ]);
+  assert.deepEqual(fileListRows([]), []);
 });
 
 test("folder changes reach every ancestor without coloring unchanged folders", () => {

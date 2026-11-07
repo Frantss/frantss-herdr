@@ -24,6 +24,7 @@ import {
   ancestors,
   codeRows,
   errorText,
+  fileListRows,
   folderChanges,
   textLines,
   treeIndex,
@@ -87,6 +88,7 @@ import {
 
 const ROW = 24;
 const STEP = ROW + 1;
+type ChangedView = "tree" | "list";
 
 interface Project {
   paths: string[];
@@ -127,6 +129,8 @@ export class FilesView {
   open = new Set<string>();
   openFor: string | null = null;
   revealed: string | null = null;
+  changedView: ChangedView = "tree";
+  changedViewFor: string | null = null;
   // Unsaved edits by [checkout, path]: switching file or worktree keeps them.
   edits = new Map<string, Editing>();
   // The tree's keyboard row, the rows drawn, and the file shown with its model, as last drawn.
@@ -220,6 +224,27 @@ export class FilesView {
     } catch {
       this.open = new Set();
     }
+  }
+
+  getChangedView(place: Place): ChangedView {
+    if (this.changedViewFor !== place.key) {
+      this.changedViewFor = place.key;
+      try {
+        this.changedView =
+          JSON.parse(localStorage.getItem(`changed-view:${place.key}`) ?? '"tree"') === "list"
+            ? "list"
+            : "tree";
+      } catch {
+        this.changedView = "tree";
+      }
+    }
+    return this.changedView;
+  }
+
+  setChangedView(place: Place, mode: ChangedView) {
+    this.changedViewFor = place.key;
+    this.changedView = mode;
+    localStorage.setItem(`changed-view:${place.key}`, JSON.stringify(mode));
   }
 
   toggle(place: Place, path: string) {
@@ -428,7 +453,7 @@ export class FilesView {
           .id(`p:${row.path}`)
           .h(ROW)
           // A file's icon lines up with its folder's name, past the chevron.
-          .pl(8 + row.depth * 14 + (row.folder ? 0 : 21))
+          .pl(row.directory !== undefined ? 8 : 8 + row.depth * 14 + (row.folder ? 0 : 21))
           .pr(10)
           .gap(7)
           .items_center()
@@ -440,7 +465,7 @@ export class FilesView {
           .cursor_pointer()
           .role("tree_item")
           .accessibility_label(
-            `${row.name}, ${row.folder ? (row.open ? "folder, open" : "folder, closed") : "file"}${current ? ", open" : ""}${file ? `, ${file.status}, ${stat}` : ""}`,
+            `${row.path}, ${row.folder ? (row.open ? "folder, open" : "folder, closed") : "file"}${current ? ", open" : ""}${file ? `, ${file.status}, ${stat}` : ""}`,
           )
           .aria_selected(current)
           .when(cursor, (el) => el.aria_active_descendant())
@@ -449,13 +474,31 @@ export class FilesView {
           )
           .child(this.fileIcon(row))
           .child(
-            div()
+            h_flex()
               .flex_1()
               .min_w(0)
-              .truncate()
-              .text_size(13)
-              .text_color(folderTone ?? look?.tone ?? (current ? t.foreground : t.muted))
-              .child(row.name),
+              .gap(7)
+              .items_center()
+              .child(
+                div()
+                  .min_w(0)
+                  .flex_1()
+                  .truncate()
+                  .text_size(13)
+                  .text_color(folderTone ?? look?.tone ?? (current ? t.foreground : t.muted))
+                  .child(row.name),
+              )
+              .when(Boolean(row.directory), (el) =>
+                el.child(
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .truncate()
+                    .text_size(11)
+                    .text_color(t.muted)
+                    .child(row.directory ?? ""),
+                ),
+              ),
           )
           .when(Boolean(file?.counted) && !file?.binary, (el) =>
             el
@@ -504,11 +547,15 @@ export class FilesView {
       changed = new Map(files.map((file) => [file.path, file])),
       folders = folderChanges(files),
       project = this.project.for(place.key);
+    const changedView = this.getChangedView(place);
     let rows: TreeRow[] = [];
     if (filter === "changed") {
-      const index = treeIndex(files.map((file) => file.path)),
-        all = new Set(files.flatMap((file) => ancestors(file.path)));
-      rows = treeRows(index, all);
+      if (changedView === "list") rows = fileListRows(files.map((file) => file.path));
+      else {
+        const index = treeIndex(files.map((file) => file.path)),
+          all = new Set(files.flatMap((file) => ancestors(file.path)));
+        rows = treeRows(index, all);
+      }
     } else if (project) rows = treeRows(project.index, this.open);
     this.rows = rows;
     // The keyboard row shows while the view has the keyboard: the chosen row, else the open file's.
@@ -579,6 +626,41 @@ export class FilesView {
           ),
       )
       .child(div().h(8).flex_none())
+      .when(filter === "changed", (el) =>
+        el
+          .child(
+            h_flex()
+              .h(32)
+              .flex_none()
+              .p(3)
+              .gap(2)
+              .rounded(6)
+              .bg(t.chrome)
+              .role("tab_list")
+              .accessibility_label("Changed file presentation")
+              .children(
+                (["tree", "list"] as const).map((mode) =>
+                  control(
+                    `bench-changed-view-${mode}`,
+                    div()
+                      .text_size(12)
+                      .text_color(changedView === mode ? t.foreground : t.muted)
+                      .child(mode === "tree" ? "Tree" : "List"),
+                    () => this.setChangedView(place, mode),
+                    { label: `Show changed files as a ${mode}` },
+                  )
+                    .role("tab")
+                    .selected(changedView === mode)
+                    .flex_1()
+                    .h(26)
+                    .justify_center()
+                    .rounded(4)
+                    .when(changedView === mode, (item) => item.bg(t.selected)),
+                ),
+              ),
+          )
+          .child(div().h(8).flex_none()),
+      )
       .when(Boolean(note), (el) =>
         el.child(div().px(8).py(6).text_size(12).text_color(t.dim).child(note)),
       )

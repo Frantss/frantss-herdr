@@ -294,9 +294,21 @@ export interface TreeRow {
   depth: number;
   folder: boolean;
   open: boolean;
+  directory?: string;
 }
 
 export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+export function fileListRows(paths: string[]): TreeRow[] {
+  return [...new Set(paths)].sort(byName).map((path) => ({
+    path,
+    name: baseName(path),
+    directory: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
+    depth: 0,
+    folder: false,
+    open: false,
+  }));
+}
 
 // Folders first, then files, each level in name order; only open folders show their children.
 export function treeRows(index: TreeIndex, open: Set<string>, folder = "", depth = 0): TreeRow[] {
