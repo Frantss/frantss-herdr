@@ -703,6 +703,7 @@ export class FilesView {
         .flex_1()
         .min_w(0)
         .h_full()
+        .child(codeHead(active, [], tone, note))
         .child(
           emptyState(
             this.model.error ? `Can't open ${active}: ${this.model.error}` : `Opening ${active}…`,
