@@ -102,6 +102,10 @@ interface Editing {
   error: string | null;
 }
 
+function codePanel(head: Element, body: Element): Element {
+  return panel(true).flex_1().min_w(0).h_full().child(head).child(body);
+}
+
 export class FilesView {
   project = new Loader<Project>();
   model = new Loader<FileModel>();
@@ -616,10 +620,14 @@ export class FilesView {
       { place, files, hunks, kept, path, selected } = this.state(wt, data);
     // Until this worktree's changes have been read once, nothing says there are none.
     if (!data.changes)
-      return emptyState(
-        data.diff.error ? `Can't read the changes: ${data.diff.error}` : "Reading the changes…",
+      return codePanel(
+        codeHead(path ?? "", []),
+        emptyState(
+          data.diff.error ? `Can't read the changes: ${data.diff.error}` : "Reading the changes…",
+        ),
       );
-    if (!path) return emptyState(files.length ? "" : "Nothing to review");
+    if (!path)
+      return codePanel(codeHead("", []), emptyState(files.length ? "" : "Nothing to review"));
     const file = files.find((each) => each.path === path),
       look = changeLook(file),
       rev = revision(place);
@@ -669,12 +677,7 @@ export class FilesView {
               ...this.syntax.for(place, path, rev, file, marks, cx),
               noteStatus,
             });
-    return panel(true)
-      .flex_1()
-      .min_w(0)
-      .h_full()
-      .child(codeHead(path, head, look?.tone ?? null))
-      .child(body);
+    return codePanel(codeHead(path, head, look?.tone ?? null), body);
   }
 
   // All files' code panel: the open file's source, or its editor while you edit it.
@@ -697,25 +700,16 @@ export class FilesView {
     const file = data.changes?.files.find((each) => each.path === active),
       tone = changeLook(file)?.tone ?? null,
       note = !wt.agents.length ? "No agent attached" : null;
-    if (!active) return panel(true).flex_1().min_w(0).h_full().child(emptyState("Choose a file"));
+    if (!active) return codePanel(codeHead("", []), emptyState("Choose a file"));
     if (!model)
-      return panel(true)
-        .flex_1()
-        .min_w(0)
-        .h_full()
-        .child(codeHead(active, [], tone, note))
-        .child(
-          emptyState(
-            this.model.error ? `Can't open ${active}: ${this.model.error}` : `Opening ${active}…`,
-          ),
-        );
+      return codePanel(
+        codeHead(active, [], tone, note),
+        emptyState(
+          this.model.error ? `Can't open ${active}: ${this.model.error}` : `Opening ${active}…`,
+        ),
+      );
     if (model.error && !editing)
-      return panel(true)
-        .flex_1()
-        .min_w(0)
-        .h_full()
-        .child(codeHead(active, [], tone, note))
-        .child(emptyState(model.error));
+      return codePanel(codeHead(active, [], tone, note), emptyState(model.error));
     const head = editing
       ? [
           editing.error
@@ -755,40 +749,36 @@ export class FilesView {
         ...traced,
         ...(fileMarks(file, model.text != null ? model.lines : null)?.added ?? []),
       ]);
-    return panel(true)
-      .flex_1()
-      .min_w(0)
-      .h_full()
-      .child(codeHead(active, head, tone, note))
-      .child(
-        editing
-          ? div()
-              .id("bench-editor")
-              .flex_1()
-              .min_h(0)
-              .on_key_down((event, cx) => {
-                if (event.key === "s" && event.modifiers.platform) {
-                  cx.stop_propagation();
-                  this.save(editing, cx);
-                }
-              })
-              .child(Editor.new(editing.state).size_full())
-          : this.code.render({
-              id: "bench-source",
-              rows: codeRows(model.lines, null),
-              diff: false,
-              selected: wt.view.line,
-              marked,
-              authors,
-              target: JSON.stringify([place.key, active, wt.view.line]),
-              targetLine: wt.view.line ?? (marked.size ? Math.min(...marked) : null),
-              colors: this.syntax.for(place, active, rev, null, null, cx).colors,
-              onLine: (line) => {
-                this.focusView?.();
-                updateWorktree(wt.space.id, () => ({ line }));
-              },
-            }),
-      );
+    return codePanel(
+      codeHead(active, head, tone, note),
+      editing
+        ? div()
+            .id("bench-editor")
+            .flex_1()
+            .min_h(0)
+            .on_key_down((event, cx) => {
+              if (event.key === "s" && event.modifiers.platform) {
+                cx.stop_propagation();
+                this.save(editing, cx);
+              }
+            })
+            .child(Editor.new(editing.state).size_full())
+        : this.code.render({
+            id: "bench-source",
+            rows: codeRows(model.lines, null),
+            diff: false,
+            selected: wt.view.line,
+            marked,
+            authors,
+            target: JSON.stringify([place.key, active, wt.view.line]),
+            targetLine: wt.view.line ?? (marked.size ? Math.min(...marked) : null),
+            colors: this.syntax.for(place, active, rev, null, null, cx).colors,
+            onLine: (line) => {
+              this.focusView?.();
+              updateWorktree(wt.space.id, () => ({ line }));
+            },
+          }),
+    );
   }
 
   // `drawer`: the drawer's slot sits under the panels and keeps their bottom margin.
