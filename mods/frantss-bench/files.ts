@@ -24,9 +24,11 @@ import {
   ancestors,
   codeRows,
   errorText,
+  folderChanges,
   textLines,
   treeIndex,
   treeRows,
+  type FolderChange,
   type Hunk,
   type TreeIndex,
   type TreeRow,
@@ -403,12 +405,15 @@ export class FilesView {
     row: TreeRow,
     active: string | null,
     changed: Map<string, DiffFile>,
+    folders: Map<string, FolderChange>,
     cursor: boolean,
   ) {
     const d = tokens(),
       current = !row.folder && row.path === active,
       file = row.folder ? undefined : changed.get(row.path),
       look = changeLook(file),
+      folder = row.folder ? folders.get(row.path) : undefined,
+      folderTone = folder === "deleted" ? d.removed : folder ? d[folder] : null,
       stat = !file
         ? null
         : file.binary
@@ -449,7 +454,7 @@ export class FilesView {
               .min_w(0)
               .truncate()
               .text_size(13)
-              .text_color(look?.tone ?? (current ? t.foreground : t.muted))
+              .text_color(folderTone ?? look?.tone ?? (current ? t.foreground : t.muted))
               .child(row.name),
           )
           .when(Boolean(file?.counted) && !file?.binary, (el) =>
@@ -497,6 +502,7 @@ export class FilesView {
       files = diff?.files ?? [],
       filter = wt.view.filter,
       changed = new Map(files.map((file) => [file.path, file])),
+      folders = folderChanges(files),
       project = this.project.for(place.key);
     let rows: TreeRow[] = [];
     if (filter === "changed") {
@@ -593,7 +599,9 @@ export class FilesView {
               (range) =>
                 rows
                   .slice(range.start, range.end)
-                  .map((row) => this.treeRow(t, row, active, changed, cursor === row.path)),
+                  .map((row) =>
+                    this.treeRow(t, row, active, changed, folders, cursor === row.path),
+                  ),
             )
               .size_full()
               .track_scroll(this.scroll)

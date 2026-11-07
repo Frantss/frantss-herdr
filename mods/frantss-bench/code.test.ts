@@ -4,6 +4,7 @@ import {
   addedFileHunk,
   codeRows,
   Drafts,
+  folderChanges,
   lineMapping,
   parseDiffMarks,
   parseWorkingDiff,
@@ -151,6 +152,57 @@ test("the tree lists folders before files and opens only open folders", () => {
     treeRows(index, new Set(["src"])).map((row) => `${"  ".repeat(row.depth)}${row.name}`),
     ["docs", "src", "  lib", "  b.ts", "README.md"],
   );
+});
+
+test("folder changes reach every ancestor without coloring unchanged folders", () => {
+  const changes = folderChanges([
+    { path: "src/new/deep/a.ts", status: "added" },
+    { path: "src/new/b.ts", status: "untracked" },
+    { path: "removed/nested/old.ts", status: "deleted" },
+    { path: "README.md", status: "modified" },
+  ]);
+  assert.equal(changes.get("src"), "added");
+  assert.equal(changes.get("src/new"), "added");
+  assert.equal(changes.get("src/new/deep"), "added");
+  assert.equal(changes.get("removed"), "deleted");
+  assert.equal(changes.get("removed/nested"), "deleted");
+  assert.equal(changes.get("docs"), undefined);
+  assert.equal(changes.has(""), false);
+  assert.equal(changes.has("src/new/deep/a.ts"), false);
+  assert.equal(folderChanges([]).size, 0);
+});
+
+test("a modified sibling colors the parent but not an added-only child folder", () => {
+  const changes = folderChanges([
+    { path: "src/new/a.ts", status: "added" },
+    { path: "src/existing.ts", status: "modified" },
+    { path: "src/old/gone.ts", status: "deleted" },
+  ]);
+  assert.equal(changes.get("src"), "modified");
+  assert.equal(changes.get("src/new"), "added");
+  assert.equal(changes.get("src/old"), "deleted");
+});
+
+test("mixed folder changes are modified regardless of input order", () => {
+  for (const statuses of [
+    ["added", "modified"],
+    ["added", "deleted"],
+    ["untracked", "deleted"],
+    ["deleted", "modified"],
+    ["added", "renamed"],
+    ["renamed"],
+    ["added", "modified", "deleted"],
+    ["deleted", "added", "modified"],
+    ["modified", "deleted", "added"],
+  ]) {
+    for (const order of [statuses, [...statuses].reverse()]) {
+      const changes = folderChanges(
+        order.map((status, index) => ({ path: `src/nested/${index}.ts`, status })),
+      );
+      assert.equal(changes.get("src"), "modified", order.join(", "));
+      assert.equal(changes.get("src/nested"), "modified", order.join(", "));
+    }
+  }
 });
 
 test("transcript turns start at your messages and join each tool call with its result", () => {

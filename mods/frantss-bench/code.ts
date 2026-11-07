@@ -319,6 +319,27 @@ export function ancestors(path: string): string[] {
   return found;
 }
 
+export type FolderChange = "added" | "modified" | "deleted";
+
+export function folderChanges(
+  files: readonly { path: string; status: string }[],
+): Map<string, FolderChange> {
+  const folders = new Map<string, FolderChange>();
+  for (const file of files) {
+    const status: FolderChange =
+      file.status === "added" || file.status === "untracked"
+        ? "added"
+        : file.status === "deleted"
+          ? "deleted"
+          : "modified";
+    for (const folder of ancestors(file.path)) {
+      const previous = folders.get(folder);
+      folders.set(folder, previous && previous !== status ? "modified" : status);
+    }
+  }
+  return folders;
+}
+
 // Where unsent drafts outlive the view (Chat keeps them per agent across restarts).
 export interface DraftStore {
   get(key: string): string | null;
