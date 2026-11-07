@@ -2,6 +2,7 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import {
   addedFileHunk,
+  changedTreeRows,
   codeRows,
   Drafts,
   fileListRows,
@@ -153,6 +154,37 @@ test("the tree lists folders before files and opens only open folders", () => {
     treeRows(index, new Set(["src"])).map((row) => `${"  ".repeat(row.depth)}${row.name}`),
     ["docs", "src", "  lib", "  b.ts", "README.md"],
   );
+});
+
+test("changed folders start expanded and only explicitly collapsed folders hide children", () => {
+  const paths = ["src/lib/a.ts", "src/b.ts", "docs/readme.md"];
+  assert.deepEqual(
+    changedTreeRows(paths, new Set()).map((row) => row.path),
+    ["docs", "docs/readme.md", "src", "src/lib", "src/lib/a.ts", "src/b.ts"],
+  );
+  const collapsed = new Set(["src/lib", "src"]);
+  assert.deepEqual(
+    changedTreeRows(paths, collapsed).map((row) => row.path),
+    ["docs", "docs/readme.md", "src"],
+  );
+  collapsed.delete("src");
+  const reopened = changedTreeRows([...paths, "fresh/nested/new.ts"], collapsed);
+  assert.deepEqual(
+    reopened.map((row) => row.path),
+    [
+      "docs",
+      "docs/readme.md",
+      "fresh",
+      "fresh/nested",
+      "fresh/nested/new.ts",
+      "src",
+      "src/lib",
+      "src/b.ts",
+    ],
+  );
+  assert.equal(reopened.find((row) => row.path === "src/lib")?.open, false);
+  assert.deepEqual([...collapsed], ["src/lib"]);
+  assert.deepEqual(changedTreeRows([], collapsed), []);
 });
 
 test("the flat file list keeps each full path once and distinguishes duplicate names", () => {

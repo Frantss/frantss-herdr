@@ -331,6 +331,13 @@ export function ancestors(path: string): string[] {
   return found;
 }
 
+export function changedTreeRows(paths: string[], collapsed: Set<string>): TreeRow[] {
+  const open = new Set<string>();
+  for (const path of paths)
+    for (const folder of ancestors(path)) if (!collapsed.has(folder)) open.add(folder);
+  return treeRows(treeIndex(paths), open);
+}
+
 export type FolderChange = "added" | "modified" | "deleted";
 
 export function folderChanges(

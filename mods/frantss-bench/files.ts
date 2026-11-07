@@ -22,6 +22,7 @@ import { TURN_AGENT_NAMES } from "./agents.ts";
 import {
   addedFileHunk,
   ancestors,
+  changedTreeRows,
   codeRows,
   errorText,
   fileListRows,
@@ -131,6 +132,8 @@ export class FilesView {
   revealed: string | null = null;
   changedView: ChangedView = "tree";
   changedViewFor: string | null = null;
+  collapsedChanged = new Set<string>();
+  collapsedChangedFor: string | null = null;
   // Unsaved edits by [checkout, path]: switching file or worktree keeps them.
   edits = new Map<string, Editing>();
   // The tree's keyboard row, the rows drawn, and the file shown with its model, as last drawn.
@@ -247,6 +250,28 @@ export class FilesView {
     localStorage.setItem(`changed-view:${place.key}`, JSON.stringify(mode));
   }
 
+  loadCollapsedChanged(place: Place) {
+    if (this.collapsedChangedFor === place.key) return;
+    this.collapsedChangedFor = place.key;
+    try {
+      this.collapsedChanged = new Set(
+        JSON.parse(localStorage.getItem(`collapsed-changed:${place.key}`) ?? "[]"),
+      );
+    } catch {
+      this.collapsedChanged = new Set();
+    }
+  }
+
+  toggleChangedFolder(place: Place, path: string) {
+    this.loadCollapsedChanged(place);
+    if (this.collapsedChanged.has(path)) this.collapsedChanged.delete(path);
+    else this.collapsedChanged.add(path);
+    localStorage.setItem(
+      `collapsed-changed:${place.key}`,
+      JSON.stringify([...this.collapsedChanged]),
+    );
+  }
+
   toggle(place: Place, path: string) {
     if (this.open.has(path)) this.open.delete(path);
     else this.open.add(path);
@@ -358,13 +383,14 @@ export class FilesView {
     });
   }
 
-  // A tree row chosen by click or key: a folder opens or closes (All files), a file opens (at its
-  // first change in Changed).
+  // A tree row chosen by click or key: a folder opens or closes; a file opens at its first
+  // change in Changed.
   activate(row: TreeRow, data: WorktreeData) {
     const shown = this.shown;
     if (!shown) return;
     if (row.folder) {
       if (shown.wt.view.filter === "all") this.toggle(shown.place, row.path);
+      else this.toggleChangedFolder(shown.place, row.path);
     } else if (shown.wt.view.filter === "changed") this.openChanged(shown.wt, data, row.path);
     else updateWorktree(shown.wt.space.id, () => ({ file: row.path, line: null }));
   }
@@ -552,15 +578,24 @@ export class FilesView {
     if (filter === "changed") {
       if (changedView === "list") rows = fileListRows(files.map((file) => file.path));
       else {
-        const index = treeIndex(files.map((file) => file.path)),
-          all = new Set(files.flatMap((file) => ancestors(file.path)));
-        rows = treeRows(index, all);
+        this.loadCollapsedChanged(place);
+        rows = changedTreeRows(
+          files.map((file) => file.path),
+          this.collapsedChanged,
+        );
       }
     } else if (project) rows = treeRows(project.index, this.open);
     this.rows = rows;
     // The keyboard row shows while the view has the keyboard: the chosen row, else the open file's.
-    if (!rows.some((row) => row.path === this.cursor))
-      this.cursor = active ?? rows[0]?.path ?? null;
+    const visible = new Set(rows.map((row) => row.path));
+    if (!this.cursor || !visible.has(this.cursor))
+      this.cursor =
+        (active && visible.has(active) ? active : null) ??
+        ancestors(active ?? "")
+          .reverse()
+          .find((folder) => visible.has(folder)) ??
+        rows[0]?.path ??
+        null;
     const cursor = this.focused() ? this.cursor : null;
     const note =
       filter === "changed"
@@ -930,7 +965,7 @@ export class FilesView {
       active = changedMode
         ? state.path
         : (wt.view.file ?? changed.find((file) => !file.binary)?.path ?? null);
-    this.reveal(place, active);
+    if (!changedMode) this.reveal(place, active);
     if (changedMode) this.shown = active ? { place, path: active, model: null, wt } : null;
     return h_flex()
       .size_full()
