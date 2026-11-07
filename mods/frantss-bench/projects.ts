@@ -3,7 +3,8 @@
 // the accent), Add project, which opens the workspace manager's Add page, and at the bottom the
 // settings gear. The project list scrolls on its own, so Add stays in reach however many projects
 // there are. The rail also takes the commands that open the Bench's dialogs and panel: `settings`
-// (or `settings:<tab>`), `waiting`, and `decision:<agent terminal address>`.
+// (or `settings:<tab>`), `waiting`, `decision:<agent terminal address>`, and the worktree-removal
+// dialog's confirmed `remove-worktrees:<payload>` (only the rail takes it, so it runs once).
 import type { Context, Element } from "gpui-kit";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -22,6 +23,7 @@ import {
 } from "./shell.ts";
 import { isSettingsTab } from "./store.ts";
 import { colors, control, icon } from "./ui.ts";
+import { REMOVE_COMMAND, removeConfirmedWorktrees } from "./workspace-removal.ts";
 
 export class Projects {
   commons = new Commons();
@@ -34,6 +36,8 @@ export class Projects {
       if (isSettingsTab(tab)) openSettings(tab);
     } else if (command === "waiting") openWaiting();
     else if (command.startsWith("decision:")) openDecision(command.slice("decision:".length));
+    else if (command.startsWith(REMOVE_COMMAND))
+      void removeConfirmedWorktrees(command.slice(REMOVE_COMMAND.length));
   }
 
   // The design's Rail/Project: a 44px tile with 10px corners around the 34px initials. Selected is

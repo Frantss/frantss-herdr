@@ -1,12 +1,12 @@
 // Layout settings (jm1Qp): the Bench's own dialog over the dimmed window, opened from the rail's
-// gear. Its title bar has Close (Esc closes it too); on the left are the sections (Workspaces,
-// Agents, Appearance), and beside them the selected section's page, which its own module draws.
-// The selected section is shared state (store.ts settingsView), so the dialog opens where it was
-// left.
+// gear. Its title bar has Close (Esc, or a click on the dimmed window, closes it too); on the left
+// are the sections (Workspaces, Agents, Appearance), and beside them the selected section's page,
+// which its own module draws. The selected section is shared state (store.ts settingsView), so
+// the dialog opens where it was left.
 import type { AsyncContext, Context, Element, FocusHandle } from "gpui-kit";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, openOverlay, props } from "herdr";
+import { closeOverlay, openOverlay, props, setShared, shared } from "herdr";
 import { AgentsSettings } from "./settings-agents.ts";
 import { AppearanceSettings } from "./settings-appearance.ts";
 import { WorkspacesSettings } from "./settings-workspaces.ts";
@@ -34,17 +34,29 @@ const SECTIONS: Record<SettingsTab, { label: string; icon: string; page: Setting
   appearance: { label: "Appearance", icon: "palette", page: AppearanceSettings },
 };
 
-// Opens the dialog, on `tab` when given, else on the section shown last.
+// The overlay covers the whole window and draws its own dimming (Herdr does not dim a frameless
+// dialog), with the 1040×640 dialog centered in it: its top at 130 in a 900px window.
+const WIDTH = 1040;
+const HEIGHT = 640;
+const SCRIM = "#000000b3";
+// The open dialog's overlay id, so a second `settings` replaces it instead of stacking another.
+const OPEN = "frantss-bench.settingsOverlay";
+
+// Opens the dialog, on `tab` when given, else on the section shown last. One already open (its id
+// recorded) is closed first, so there is never more than one.
 export function openSettings(tab?: SettingsTab) {
   if (tab) updateSettings({ tab });
-  openOverlay({
+  const open = shared(OPEN) as string | null;
+  if (open) closeOverlay(open);
+  const overlay = openOverlay({
     mod: "frantss-bench",
     kind: "dialog",
     frame: "none",
-    width: 1040,
-    height: 640,
+    width: 1,
+    height: 1,
     props: { role: "settings" },
   });
+  setShared(OPEN, overlay);
 }
 
 export class SettingsDialog {
@@ -60,58 +72,74 @@ export class SettingsDialog {
     ) as Record<SettingsTab, SettingsPage>;
   }
 
-  // `settings-close`, and `settings-tab:<workspaces|agents|appearance>` to show a section.
-  command(command: string) {
+  // `settings-close`, `settings-tab:<workspaces|agents|appearance>` to show a section, and
+  // `settings-subtab:<overview|worktrees|appearance>` to show a Workspaces detail tab.
+  command(command: string, cx: Context) {
     if (command === "focus") this.handle.focus();
     else if (command === "settings-close") closeOverlay(props().overlay);
     else if (command.startsWith("settings-tab:")) {
       const tab = command.slice("settings-tab:".length);
       if (isSettingsTab(tab)) updateSettings({ tab });
+    } else if (command.startsWith("settings-subtab:")) {
+      if (settingsView().tab !== "workspaces") updateSettings({ tab: "workspaces" });
+      (this.pages.workspaces as WorkspacesSettings).subtab(
+        command.slice("settings-subtab:".length),
+        cx,
+      );
     }
   }
 
   close() {
     for (const page of Object.values(this.pages)) page.release?.();
     this.handle.release();
+    if (shared(OPEN) === props()?.overlay) setShared(OPEN, null);
   }
 
   section(tab: SettingsTab, selected: boolean, index: number): Element {
     const t = colors(),
       { label, icon: name } = SECTIONS[tab];
-    return control(
-      `bench-settings-${tab}`,
-      h_flex()
-        .gap(10)
-        .items_center()
-        .child(icon(name, 15, selected ? t.foreground : t.muted))
-        .child(
-          div()
-            .text_size(13)
-            .text_color(selected ? t.foreground : t.muted)
-            .child(label),
-        ),
-      () => updateSettings({ tab }),
-      { label },
-    )
-      .w_full()
-      .h(32)
-      .px(10)
-      .rounded(RADIUS.row)
-      .when(selected, (el) => el.bg(t.selected))
-      .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .role("tab")
-      .selected(selected)
-      .set_position(index + 1, SETTINGS_TABS.length);
+    return (
+      control(
+        `bench-settings-${tab}`,
+        h_flex()
+          .gap(10)
+          .items_center()
+          .child(icon(name, 15, selected ? t.foreground : t.muted))
+          .child(
+            div()
+              .text_size(13)
+              .text_color(selected ? t.foreground : t.muted)
+              .child(label),
+          ),
+        () => updateSettings({ tab }),
+        { label },
+      )
+        .w_full()
+        .h(32)
+        .px(10)
+        // A button centers its content; the sections' icons and labels line up on the left.
+        .justify_start()
+        .rounded(RADIUS.row)
+        .when(selected, (el) => el.bg(t.selected))
+        .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
+        .role("tab")
+        .selected(selected)
+        .set_position(index + 1, SETTINGS_TABS.length)
+    );
   }
 
   render(cx: Context): Element {
     const t = colors(),
       { tab } = settingsView();
     // The design's inner dividers are the hover gray, lighter than the dialog's own edge.
-    return v_flex()
+    const dialog = v_flex()
       .id("bench-settings")
       .track_focus(this.handle)
-      .size_full()
+      .w(WIDTH)
+      .h(HEIGHT)
+      .max_w_full()
+      .max_h_full()
+      .flex_none()
       .bg(t.popover)
       .border_1()
       .border_color(t.border)
@@ -120,6 +148,8 @@ export class SettingsDialog {
       .text_color(t.foreground)
       .role("dialog")
       .accessibility_label("Layout settings")
+      // A click inside stays in the dialog; one on the dimmed window around it closes it.
+      .on_click((_e, cx) => cx.stop_propagation())
       .child(
         h_flex()
           .h(52)
@@ -176,5 +206,14 @@ export class SettingsDialog {
               .child(this.pages[tab].render(cx)),
           ),
       );
+    return div()
+      .id("bench-settings-scrim")
+      .size_full()
+      .flex()
+      .items_center()
+      .justify_center()
+      .bg(SCRIM)
+      .on_click(() => closeOverlay(props().overlay))
+      .child(dialog);
   }
 }
