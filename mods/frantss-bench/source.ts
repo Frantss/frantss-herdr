@@ -13,7 +13,7 @@ import { fileColors, type DiffFile } from "./data.ts";
 import type { Span } from "./highlight.ts";
 import type { LineNote, Place } from "./store.ts";
 import { Loader } from "./track.ts";
-import { codeFont, colors, NERD, tokens } from "./ui.ts";
+import { codeFont, codeFontSize, colors, NERD, tokens } from "./ui.ts";
 
 // A changed file's name color and chip: amber modified, green new, red deleted.
 export function changeLook(file: DiffFile | null | undefined) {
@@ -53,9 +53,10 @@ export class FileColors {
   }
 }
 
-const ROW = 22;
-// Geist Mono 13's advance, for the width long lines scroll to.
-const CHARACTER = 7.8;
+// Rows are 22px at the default 13px code font and grow with a larger one; a monospace advance is
+// about 0.6 of the size, for the width long lines scroll to.
+const rowHeight = () => Math.max(22, Math.round(codeFontSize() * 1.7));
+const characterWidth = () => codeFontSize() * 0.6;
 // A line longer than this is cut for display only.
 const SHOWN_LENGTH = 2000;
 
@@ -132,7 +133,12 @@ export class CodeView {
     const t = colors(),
       long = text.length > SHOWN_LENGTH,
       plain = strong ? t.foreground : t.muted,
-      line = div().flex().flex_none().whitespace_nowrap().font_family(codeFont()).text_size(13);
+      line = div()
+        .flex()
+        .flex_none()
+        .whitespace_nowrap()
+        .font_family(codeFont())
+        .text_size(codeFontSize());
     if (!long && spans?.some((span) => span.color !== undefined)) {
       const syntax = tokens().syntax;
       if (spans.map((span) => span.text).join("") === text)
@@ -149,11 +155,11 @@ export class CodeView {
 
   number(text: string, color: Color) {
     return div()
-      .w(40)
+      .w(Math.round(characterWidth() * 5))
       .flex_none()
       .text_right()
       .font_family(codeFont())
-      .text_size(12)
+      .text_size(codeFontSize() - 1)
       .text_color(color)
       .child(text);
   }
@@ -176,7 +182,7 @@ export class CodeView {
       number = String(row.kind === "line" ? row.number : row.old);
     return h_flex()
       .id(row.key)
-      .h(ROW)
+      .h(rowHeight())
       .w_full()
       .pr(20)
       .items_center()
@@ -205,7 +211,7 @@ export class CodeView {
               .w(8)
               .flex_none()
               .font_family(codeFont())
-              .text_size(13)
+              .text_size(codeFontSize())
               .text_color(removed ? d.diffDel : d.diffAdd)
               .child(removed ? "−" : added ? "+" : ""),
           ),
@@ -221,7 +227,7 @@ export class CodeView {
       author = options.authors?.get(row.number);
     return h_flex()
       .id(row.key)
-      .h(ROW)
+      .h(rowHeight())
       .w_full()
       .pr(20)
       .gap(10)
@@ -244,7 +250,7 @@ export class CodeView {
           div()
             .flex_none()
             .font_family(codeFont())
-            .text_size(12)
+            .text_size(codeFontSize() - 1)
             .text_color(author.color ?? t.muted)
             .child(author.label),
         ),
@@ -339,7 +345,7 @@ export class CodeView {
   render(options: SourceOptions): Element {
     const { rows } = options,
       longest = rows.reduce((most, row) => Math.max(most, "text" in row ? row.text.length : 0), 0),
-      width = 140 + CHARACTER * Math.min(SHOWN_LENGTH + 2, longest),
+      width = 140 + characterWidth() * Math.min(SHOWN_LENGTH + 2, longest),
       measured = rows.some((row) => row.kind === "notes"),
       id = `${options.id}-rows`,
       click = (key: string, cx: Context) => {
@@ -366,7 +372,7 @@ export class CodeView {
       : v_virtual_list(
           id,
           rows.length,
-          ROW,
+          rowHeight(),
           (index) => rows[index].key,
           (range) => rows.slice(range.start, range.end).map((row) => this.row(row, options)),
         )

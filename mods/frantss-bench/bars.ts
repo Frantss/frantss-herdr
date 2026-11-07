@@ -6,8 +6,9 @@ import type { Context, Element, FocusHandle } from "gpui-kit";
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import type { PaneInfo } from "herdr";
-import { panes } from "herdr";
+import { panes, terminals } from "herdr";
 import { keepAndCommit } from "./chat.ts";
+import { liveQuestion, reportOf } from "./conversation.ts";
 import {
   activeSpace,
   activeWorktree,
@@ -29,6 +30,7 @@ import {
   GLYPHS,
   harnessTile,
   icon,
+  identityColor,
   keyButton,
   NERD,
   stateIcon,
@@ -60,8 +62,8 @@ export class Drawer {
         .gap(7)
         .items_center()
         .child(
-          agent
-            ? harnessTile(wt.agent?.program)
+          agent && wt.agent
+            ? harnessTile(wt.agent.program, 20, identityColor(agentName(wt, wt.agent)))
             : glyph(GLYPHS.run, 14, shown ? t.foreground : t.muted),
         )
         .child(
@@ -148,15 +150,32 @@ export class Drawer {
   }
 }
 
+// A question reads as the agent reported it (Claude's own text, or any harness's message); a
+// review asks to keep the agent's changes.
 export function decisionText(wt: Worktree, decision: Decision) {
   const name = agentName(wt, decision.agent);
-  return decision.kind === "question"
-    ? `${name} is waiting for your answer`
-    : `Keep ${name}'s ${decision.count === 1 ? "change" : `${decision.count} changes`}?`;
+  if (decision.kind === "review")
+    return `Keep ${name}'s ${decision.count === 1 ? "change" : `${decision.count} changes`}?`;
+  const report = reportOf(terminals().find((each) => each.address === decision.agent.address));
+  return (
+    liveQuestion([], report, decision.agent.app)?.question ||
+    report?.msg?.trim() ||
+    `${name} is waiting for your answer`
+  );
 }
 
+// The band takes the keyboard by Tab: Enter opens the waiting agent's Chat.
 export class DecisionBand {
+  handle: FocusHandle;
   data = new WorktreeData();
+
+  constructor(cx: Context) {
+    this.handle = cx.focus_handle();
+  }
+
+  close() {
+    this.handle.release();
+  }
 
   render(cx: Context): Element {
     const t = colors(),
@@ -176,6 +195,13 @@ export class DecisionBand {
     const review = decision.kind === "review",
       name = agentName(wt, decision.agent);
     return band
+      .track_focus(this.handle)
+      .accessibility_label(`${decisionText(wt, decision)} Enter opens ${name}'s Chat`)
+      .on_key_down((event, cx) => {
+        if (event.key !== "enter") return;
+        cx.stop_propagation();
+        reply(wt, "reply");
+      })
       .child(stateIcon(decision.agent.status === "idle" ? "done" : decision.agent.status))
       .child(div().min_w(0).truncate().text_size(14).child(decisionText(wt, decision)))
       .child(div().flex_1().min_w(0))
@@ -200,6 +226,7 @@ export class DecisionBand {
       .when(!review, (el) =>
         el.child(
           keyButton("bench-answer", "Answer in Chat", () => reply(wt, "reply"), {
+            key: "Enter",
             primary: true,
             height: 30,
             label: `Answer ${name} in Chat`,

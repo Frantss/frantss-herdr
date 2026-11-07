@@ -139,6 +139,11 @@ export class BenchView {
       else if (command.startsWith("question:") && wt.sub === "chat")
         this.chat.questionKey(wt, command.slice("question:".length));
       else if (command === "stop" && wt.sub === "chat") this.chat.stop(wt);
+      else if (command.startsWith("filter:") && wt.sub === "files") {
+        const filter = command.slice("filter:".length);
+        if (filter === "all" || filter === "changed")
+          updateWorktree(wt.space.id, () => ({ filter }));
+      }
       cx.notify();
     });
   }

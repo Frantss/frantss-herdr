@@ -12,7 +12,7 @@ import {
   treeRows,
   unquotePath,
 } from "./code.ts";
-import { askQuestion, chatTurns, pendingAsk, toolObject, worktreePath } from "./conversation.ts";
+import { askQuestion, chatTurns, toolObject, worktreePath } from "./conversation.ts";
 
 test("diff marks give current line numbers, removed lines with their old numbers", () => {
   const marks = parseDiffMarks(
@@ -214,25 +214,6 @@ test("recorded paths open only inside the worktree", () => {
   assert.equal(worktreePath("/repo-other/a.ts", "/repo"), null);
   assert.equal(worktreePath("../a.ts", "/repo"), null);
   assert.equal(worktreePath("/etc/passwd", "/repo"), null);
-});
-
-test("a question is current only when its ask is recorded in progress, unanswered, while blocked", () => {
-  const turns = (pending: boolean | undefined, result?: string) =>
-    chatTurns([
-      { id: "u", role: "user", text: "go" },
-      {
-        id: "q",
-        role: "tool",
-        text: "{}",
-        tool: { name: "AskUserQuestion", callId: "c", pending, result },
-      },
-    ]);
-  const blocked = { status: "blocked" } as Parameters<typeof pendingAsk>[1];
-  assert.equal(pendingAsk(turns(undefined), blocked), null);
-  assert.equal(pendingAsk(turns(false), blocked), null);
-  assert.equal(pendingAsk(turns(true), blocked)?.id, "q");
-  assert.equal(pendingAsk(turns(true, "answered"), blocked), null);
-  assert.equal(pendingAsk(turns(true), { ...blocked, status: "done" }), null);
 });
 
 test("a late send clears only the draft generation it sent, open or saved", () => {

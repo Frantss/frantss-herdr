@@ -39,7 +39,14 @@ import {
   type FileModel,
 } from "./data.ts";
 import { iconFile, type IconManifest } from "./icons.ts";
-import { noteStatus, type Worktree, type WorktreeData } from "./shell.ts";
+import {
+  agentName,
+  decisionFor,
+  noteStatus,
+  reply,
+  type Worktree,
+  type WorktreeData,
+} from "./shell.ts";
 import {
   changeLook,
   CodeView,
@@ -66,6 +73,7 @@ import {
   colors,
   control,
   icon,
+  identityColor,
   isDark,
   keyButton,
   panel,
@@ -317,8 +325,16 @@ export class FilesView {
     else updateWorktree(shown.wt.space.id, () => ({ file: row.path, line: null }));
   }
 
+  // Enter on the file already open has nothing left to open: while the agent waits on a decision,
+  // it opens that agent's Chat, like Enter on the decision band.
+  answersDecision(row: TreeRow, data: WorktreeData) {
+    const shown = this.shown;
+    return !row.folder && row.path === shown?.path && Boolean(decisionFor(shown.wt, data));
+  }
+
   // Keyboard in the tree: Up/Down/Home/End move, Right/Left open/close a folder (or go to its
-  // parent), Enter/Space open a file or toggle a folder. Returns whether the key was taken.
+  // parent), Enter/Space open a file or toggle a folder (Enter on the open file: see above).
+  // Returns whether the key was taken.
   key(event: { key: string }, data: WorktreeData, cx: Context): boolean {
     const rows = this.rows;
     if (!this.shown || !rows.length) return false;
@@ -336,6 +352,8 @@ export class FilesView {
     else if (event.key === "up") move(at - 1);
     else if (event.key === "home") move(0);
     else if (event.key === "end") move(rows.length - 1);
+    else if (event.key === "enter" && this.answersDecision(current, data))
+      reply(this.shown.wt, "reply");
     else if (event.key === "enter" || event.key === "space") this.activate(current, data);
     else if (event.key === "right" && current.folder) {
       if (!current.open) this.activate(current, data);
@@ -574,10 +592,10 @@ export class FilesView {
       );
   }
 
-  // "claude, recorded turn 3" on the first line of each run traced to the same turns, in the
-  // newest turn's agent color while it runs, with "+1" when older turns also changed the line. The
-  // number is the turn's place among that terminal's saved turns, not the agent's own count.
-  authors(model: FileModel, place: Place) {
+  // "Ada, turn 3" on the first line of each run traced to the same turns, in the agent's identity
+  // color while it runs, with "+1" when older turns also changed the line. The number is the turn's
+  // place among that terminal's saved turns, not the agent's own count.
+  authors(model: FileModel, wt: Worktree, place: Place) {
     const marked = new Set(model.turnLines.keys()),
       authors = new Map<number, Author>(),
       ids = (line: number) =>
@@ -587,10 +605,11 @@ export class FilesView {
       const { turn, number } = traced[0],
         address = turnAddress(turn, place.on),
         live = address ? agents().find((agent) => agent.address === address) : null,
+        name = live ? agentName(wt, live) : TURN_AGENT_NAMES[turn.agent],
         older = traced.length - 1;
       authors.set(line, {
-        label: `${TURN_AGENT_NAMES[turn.agent]}, recorded turn ${number}${older ? ` +${older}` : ""}`,
-        color: (live?.program?.color as Color) ?? null,
+        label: `${name}, turn ${number}${older ? ` +${older}` : ""}`,
+        color: live ? (identityColor(name).fg as Color) : null,
       });
     }
     return { marked, authors };
@@ -675,7 +694,8 @@ export class FilesView {
     this.shown = active
       ? { place, path: active, model: model?.path === active ? model : null, wt }
       : null;
-    const tone = changeLook(data.changes?.files.find((file) => file.path === active))?.tone ?? null,
+    const file = data.changes?.files.find((each) => each.path === active),
+      tone = changeLook(file)?.tone ?? null,
       note = !wt.agents.length ? "No agent attached" : null;
     if (!active) return panel(true).flex_1().min_w(0).h_full().child(emptyState("Choose a file"));
     if (!model)
@@ -728,7 +748,12 @@ export class FilesView {
             tooltip: place.on ? "Files on other machines are edited in their terminal" : undefined,
           }),
         ];
-    const { marked, authors } = this.authors(model, place);
+    // The gutter marks every line the uncommitted diff adds or changes; turns only add authors.
+    const { marked: traced, authors } = this.authors(model, wt, place),
+      marked = new Set([
+        ...traced,
+        ...(fileMarks(file, model.text != null ? model.lines : null)?.added ?? []),
+      ]);
     return panel(true)
       .flex_1()
       .min_w(0)
