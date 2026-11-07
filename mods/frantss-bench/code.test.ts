@@ -287,7 +287,7 @@ test("a tool row names its file or command, never raw JSON arguments", () => {
     ...extra,
   });
   assert.equal(toolObject(row("Edit", "edit", "{}", { path: "src/a.ts" })), "a.ts");
-  assert.equal(toolObject(row("Bash", "run", "{}", { command: "pnpm test\nmore" })), "pnpm test");
+  assert.equal(toolObject(row("Bash", "run", "{}", { command: "pnpm test\nmore" })), "pnpm test …");
   assert.equal(
     toolObject(row("apply_patch", "edit", '{"input":"*** Begin Patch"}')),
     "apply_patch",

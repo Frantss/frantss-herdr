@@ -9,6 +9,7 @@ import {
   reportOf,
   titleActivity,
   toolMeta,
+  toolObject,
   type ToolRow,
 } from "./conversation.ts";
 
@@ -193,4 +194,32 @@ test("models and efforts read as people say them", () => {
   assert.equal(modelLabel("gpt-6-luna"), "gpt-6-luna");
   assert.equal(effortLabel("high"), "High");
   assert.equal(effortLabel("xhigh"), "Extra high");
+});
+
+test("interrupt markers and injected context are not your turns", () => {
+  const turns = chatTurns([
+    {
+      id: "c",
+      role: "user",
+      text: "<environment_context>\n  <cwd>/x</cwd>\n</environment_context>",
+    },
+    { id: "u", role: "user", text: "Touch probe.txt" },
+    { id: "t", role: "tool", text: "{}", tool: { name: "Bash", command: "touch probe.txt" } },
+    { id: "i", role: "user", text: "[Request interrupted by user for tool use]" },
+    { id: "s", role: "user", text: "<command-name>/clear</command-name>" },
+  ]);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(
+    turns[0].parts.map((part) => part.kind),
+    ["user", "tools", "interrupted"],
+  );
+});
+
+test("a script names its first line that does something, with … when more follow", () => {
+  const run = (command: string) =>
+    ({ id: "r", name: "Bash", kind: "run", text: "{}", command }) as ToolRow;
+  assert.equal(toolObject(run("set -e\n# build\npnpm build\npnpm test")), "pnpm build …");
+  assert.equal(toolObject(run("set -euo pipefail\n\npnpm test\n")), "pnpm test");
+  assert.equal(toolObject(run("touch probe.txt")), "touch probe.txt");
+  assert.equal(toolObject(run("set -e")), "set -e");
 });

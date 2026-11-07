@@ -579,11 +579,15 @@ export class ChatView {
     const t = colors(),
       tk = tokens(),
       kind = row.kind,
+      // Not run yet: the latest call, without a result, while the agent waits on you (its
+      // permission prompt).
+      waiting = last && row.result === undefined && agent.status === "blocked" && kind !== "ask",
       // In progress: recorded so, or the latest call, still without a result, while the agent works.
       running =
-        row.pending === true ||
-        (last && row.result === undefined && agent.status === "working" && kind !== "ask"),
-      verb = kind === "other" ? row.name : VERBS[kind][running ? 1 : 0],
+        !waiting &&
+        (row.pending === true ||
+          (last && row.result === undefined && agent.status === "working" && kind !== "ask")),
+      verb = kind === "other" ? row.name : VERBS[kind][running || waiting ? 1 : 0],
       object = toolObject(row),
       meta = toolMeta(row),
       counts = editCounts(row),
@@ -598,7 +602,9 @@ export class ChatView {
           : t.muted;
     const mark = running
       ? glyph(GLYPHS.spinner, 14, t.working)
-      : glyph(TOOL_GLYPHS[kind], 14, kind === "ask" ? t.blocked : t.muted);
+      : waiting
+        ? glyph(GLYPHS.ask, 14, t.blocked)
+        : glyph(TOOL_GLYPHS[kind], 14, kind === "ask" ? t.blocked : t.muted);
     const ask =
       kind === "ask" && row.result === undefined && row.at
         ? elapsed(Date.now() - Date.parse(row.at))
@@ -641,6 +647,9 @@ export class ChatView {
         )
         .when(Boolean(ask), (el) =>
           el.child(div().flex_none().text_size(12).text_color(t.dim).child(ask)),
+        )
+        .when(waiting, (el) =>
+          el.child(div().flex_none().text_size(12).text_color(t.blocked).child("waiting for you")),
         ),
       () => opens && this.open(wt, row, place),
       {
@@ -693,6 +702,15 @@ export class ChatView {
         .text_size(14)
         .line_height("21px")
         .text_color(t.foreground);
+    if (part.kind === "interrupted")
+      return h_flex()
+        .h(22)
+        .px(8)
+        .gap(9)
+        .items_center()
+        .font_family(NERD)
+        .child(icon("square", 11, t.dim))
+        .child(div().text_size(13).text_color(t.dim).child("Interrupted"));
     return v_flex()
       .w_full()
       .children(
@@ -739,6 +757,8 @@ export class ChatView {
     waiting: "question" | "permission" | null,
     answered: boolean,
     whole: boolean,
+    // When the session last recorded anything: the end of a finished turn.
+    ended: number | null,
   ): Element {
     const t = colors(),
       tab = wt.space.tabs.find((each) => each.id === agent.tab),
@@ -761,7 +781,10 @@ export class ChatView {
             : `${agentName(wt, agent)} needs you in its terminal`;
     } else {
       mark = glyph(GLYPHS.check, 14, t.muted);
-      time = tab?.changed_at ? elapsed(now - tab.changed_at) : "";
+      // How long ago the turn ended, as its session records it; Herdr's own status change can
+      // come much later (a look, an unblock).
+      const since = ended ?? tab?.changed_at ?? null;
+      time = since ? elapsed(now - since) : "";
       // The ordinal only when the whole session was read; a cut history can't count turns.
       const count = whole ? turns.filter((turn) => turn.parts[0]?.kind === "user").length : 0;
       text = count ? `Finished turn ${count}` : "Finished";
@@ -1133,9 +1156,12 @@ export class ChatView {
     turns: ChatTurn[],
     width: number,
   ): Element {
+    const decision = decisionFor(wt, data);
+    // Send back answers a review: once none shows (Keep and commit sent, the next turn running),
+    // the composer replies again.
+    if (this.mode === "send-back" && decision?.kind !== "review") this.mode = "reply";
     const t = colors(),
       name = agentName(wt, agent),
-      decision = decisionFor(wt, data),
       harness = harnessOf(agent.app, agent.program?.key),
       // What a blocked agent waits on, as its terminal reports it: a question or a permission.
       report =
@@ -1164,7 +1190,12 @@ export class ChatView {
             : `Reply to ${name}`;
     this.target = { wt, agent };
     this.drawnAsk = asking ? { space: wt.space.id, agent, name, report, question, harness } : null;
-    const status = this.status(wt, agent, turns, waiting, answered, whole),
+    // The session's last record with a time: when a finished turn ended.
+    const ended = [...(snapshot?.items ?? [])]
+        .reverse()
+        .map((item) => Date.parse(item.at ?? ""))
+        .find((at) => Number.isFinite(at)),
+      status = this.status(wt, agent, turns, waiting, answered, whole, ended ?? null),
       card = v_flex()
         .w_full()
         .rounded(18)
@@ -1932,7 +1963,8 @@ export class ChatView {
           .w_full()
           .max_w(thread)
           .pt(26)
-          .pb(12)
+          // Room under the last line, so scrolled to the end it sits clear of the status row.
+          .pb(32)
           .gap(14)
           .children(notes)
           .when(earlier.length > 0, (el) =>
