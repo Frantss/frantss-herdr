@@ -24,6 +24,7 @@ import {
   ancestors,
   codeRows,
   errorText,
+  textLines,
   treeIndex,
   treeRows,
   type Hunk,
@@ -97,13 +98,20 @@ interface Editing {
   path: string;
   // The text the edit started from; the save only replaces exactly this.
   original: string;
+  model: FileModel;
   state: EditorState;
   saving: boolean;
   error: string | null;
 }
 
 function codePanel(head: Element, body: Element): Element {
-  return panel(true).flex_1().min_w(0).h_full().child(head).child(body);
+  return panel(true)
+    .id("bench-files-code-panel")
+    .flex_1()
+    .min_w(0)
+    .h_full()
+    .child(head)
+    .child(v_flex().id("bench-files-code-body").flex_1().min_h(0).bg(colors().surface).child(body));
 }
 
 export class FilesView {
@@ -247,6 +255,7 @@ export class FilesView {
       place,
       path: model.path,
       original: model.text,
+      model,
       state: EditorState.new({
         value: model.text,
         language: editorLanguage(model.path),
@@ -299,6 +308,16 @@ export class FilesView {
     cx.spawn(async (cx) => {
       try {
         await writeTextFile(`${editing.place.root}/${editing.path}`, text, editing.original);
+        const saved: FileModel = {
+          ...editing.model,
+          text,
+          lines: textLines(text),
+          error: null,
+          turnLines: new Map(),
+        };
+        editing.model = saved;
+        const prefix = JSON.stringify([editing.place.key, editing.path]).slice(0, -1);
+        if (this.model.for(prefix)) this.model.value = saved;
         editing.original = text;
         if (this.edits.get(editing.key) === editing && editing.state.value() === text)
           this.endEdit(editing);
@@ -683,7 +702,8 @@ export class FilesView {
   // All files' code panel: the open file's source, or its editor while you edit it.
   sourceCode(wt: Worktree, data: WorktreeData, place: Place, active: string | null, cx: Context) {
     const t = colors(),
-      rev = revision(place);
+      rev = revision(place),
+      editing = this.edits.get(JSON.stringify([place.key, active])) ?? null;
     let model: FileModel | null = null;
     if (active) {
       this.model.want(
@@ -691,9 +711,9 @@ export class FilesView {
         () => fileModel(place, active, rev),
         cx,
       );
-      model = this.model.for(JSON.stringify([place.key, active]).slice(0, -1));
+      model =
+        this.model.for(JSON.stringify([place.key, active]).slice(0, -1)) ?? editing?.model ?? null;
     }
-    const editing = this.edits.get(JSON.stringify([place.key, active])) ?? null;
     this.shown = active
       ? { place, path: active, model: model?.path === active ? model : null, wt }
       : null;
@@ -701,6 +721,7 @@ export class FilesView {
       tone = changeLook(file)?.tone ?? null,
       note = !wt.agents.length ? "No agent attached" : null;
     if (!active) return codePanel(codeHead("", []), emptyState("Choose a file"));
+    const syntax = this.syntax.for(place, active, rev, null, null, cx);
     if (!model)
       return codePanel(
         codeHead(active, [], tone, note),
@@ -756,13 +777,14 @@ export class FilesView {
             .id("bench-editor")
             .flex_1()
             .min_h(0)
+            .bg(t.surface)
             .on_key_down((event, cx) => {
               if (event.key === "s" && event.modifiers.platform) {
                 cx.stop_propagation();
                 this.save(editing, cx);
               }
             })
-            .child(Editor.new(editing.state).size_full())
+            .child(Editor.new(editing.state).size_full().bg(t.surface))
         : this.code.render({
             id: "bench-source",
             rows: codeRows(model.lines, null),
@@ -772,7 +794,7 @@ export class FilesView {
             authors,
             target: JSON.stringify([place.key, active, wt.view.line]),
             targetLine: wt.view.line ?? (marked.size ? Math.min(...marked) : null),
-            colors: this.syntax.for(place, active, rev, null, null, cx).colors,
+            colors: syntax.colors,
             onLine: (line) => {
               this.focusView?.();
               updateWorktree(wt.space.id, () => ({ line }));
