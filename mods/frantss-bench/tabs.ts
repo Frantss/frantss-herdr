@@ -1,12 +1,12 @@
 // The shown worktree's agent and terminal tabs: its agents on their program's tile with their
 // status, a divider, its other terminals, and + to start an agent or a terminal. An agent tab
 // shows its Chat and Files; a terminal tab shows that terminal full size. With no agents, "No
-// agents here" offers Start an agent.
+// agents here" offers Start an agent. Closing an agent asks before ending its terminal.
 import type { Context, Element, FocusHandle } from "gpui-kit";
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import type { AgentInfo, PaneInfo } from "herdr";
-import { openOverlay } from "herdr";
+import { agents, openOverlay } from "herdr";
 import { STATUS_PHRASES } from "./agents.ts";
 import {
   activeWorktree,
@@ -43,6 +43,30 @@ export class Tabs {
 
   command(command: string) {
     if (command === "focus") this.handle.focus();
+    else if (command.startsWith("close-agent:")) {
+      const wt = activeWorktree(),
+        agent = wt?.agents.find((each) => each.address === command.slice("close-agent:".length));
+      if (wt && agent) this.closeAgent(wt, agent);
+    }
+  }
+
+  closeAgent(wt: Worktree, agent: AgentInfo) {
+    const live = agents().find(
+      (each) => each.address === agent.address && each.space === wt.space.id,
+    );
+    if (!live) return;
+    const name = agentName(wt, live);
+    openOverlay({
+      mod: "confirm",
+      kind: "dialog",
+      width: 420,
+      height: 180,
+      props: {
+        title: `Close ${name} (${live.address})?`,
+        detail: "This ends the agent and its child processes. Saved file changes are kept.",
+        command: { name: "terminal.kill", args: { terminal: live.address } },
+      },
+    });
   }
 
   // The design's tab: 32px, 12px sides, the selected one on the selected wash with an accent edge.
@@ -68,22 +92,46 @@ export class Tabs {
       selected = wt.tab?.kind === "agent" && wt.agent?.address === agent.address,
       status = stateIcon(agent.status);
     return this.frame(
-      control(
-        `bench-tab-${agent.address}`,
-        h_flex()
-          .gap(8)
-          .items_center()
-          .child(harnessTile(agent.program, 20, identityColor(name)))
-          .child(div().text_size(15).text_color(t.foreground).child(name))
-          .when(Boolean(status), (el) => el.child(status)),
-        () => selectAgent(wt, agent.address),
-        {
-          label: `${name}, ${STATUS_PHRASES[agent.status]}${selected ? ", selected" : ""}`,
-          tooltip: agent.title || name,
-        },
-      ),
+      h_flex()
+        .border_1()
+        .border_color("#00000000")
+        .gap(4)
+        .items_center()
+        .child(
+          control(
+            `bench-tab-${agent.address}`,
+            h_flex()
+              .gap(8)
+              .items_center()
+              .child(harnessTile(agent.program, 20, identityColor(name)))
+              .child(div().text_size(15).text_color(t.foreground).child(name))
+              .when(Boolean(status), (el) => el.child(status)),
+            () => selectAgent(wt, agent.address),
+            {
+              label: `${name}, ${STATUS_PHRASES[agent.status]}${selected ? ", selected" : ""}`,
+              tooltip: agent.title || name,
+            },
+          )
+            .h_full()
+            .role("tab")
+            .selected(selected),
+        )
+        .child(
+          control(
+            `bench-close-agent-${agent.address}`,
+            icon("x", 12, t.muted),
+            () => this.closeAgent(wt, agent),
+            { label: `Close and kill ${name}`, tooltip: `Close ${name}…` },
+          )
+            .size(24)
+            .justify_center()
+            .rounded(4)
+            .hover((s) => s.bg(t.hover)),
+        ),
       selected,
-    );
+    )
+      .role("group")
+      .accessibility_label(name);
   }
 
   terminalTab(wt: Worktree, pane: PaneInfo, drawerShown: string | null): Element {
