@@ -212,25 +212,18 @@ export class BenchView {
     else if (wt.sub === "files")
       body = this.files.render(wt, this.data, Boolean(wt.view.drawer), cx);
     else body = this.chat.render(wt, this.data, cx);
-    return (
-      div()
-        .id("bench-view")
-        .track_focus(this.handle)
-        .tab_index(0)
-        .role("region")
-        .accessibility_label(wt ? `${wt.sub[0].toUpperCase()}${wt.sub.slice(1)}` : "Worktree")
-        .on_key_down((event, cx) => wt && this.key(wt, event, cx))
-        .size_full()
-        .flex()
-        .overflow_hidden()
-        .relative()
-        .text_color(t.foreground)
-        .child(body)
-        // While the region itself has the keyboard (not a field inside it), a 1px inset ring drawn
-        // over its edge: out of the flow, so nothing in the body moves.
-        .when(this.handle.is_focused(), (el) =>
-          el.child(div().absolute().inset_0().border_1().border_color(t.accent)),
-        )
-    );
+    return div()
+      .id("bench-view")
+      .track_focus(this.handle)
+      .tab_index(0)
+      .role("region")
+      .accessibility_label(wt ? `${wt.sub[0].toUpperCase()}${wt.sub.slice(1)}` : "Worktree")
+      .on_key_down((event, cx) => wt && this.key(wt, event, cx))
+      .size_full()
+      .flex()
+      .overflow_hidden()
+      .relative()
+      .text_color(t.foreground)
+      .child(body);
   }
 }
