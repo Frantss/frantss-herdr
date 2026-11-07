@@ -1,8 +1,10 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
+import type { ChatTurn } from "./conversation.ts";
 import {
   ageLabel,
   clearMessage,
+  editedPaths,
   oldestFirst,
   railTiles,
   reportPermission,
@@ -12,6 +14,25 @@ import {
 // The permission reports' text the harness probe read (claude-code 2.1.318, omp 18.16.0).
 const CLAUDE_PERMISSION = "approve Bash: touch probe2.txt";
 const OMP_PERMISSION = "Allow tool: bash Command: touch probe2.txt";
+
+const turn = (...edited: string[]): ChatTurn => ({ parts: [], edited: new Set(edited) });
+
+test("an agent's own edits name worktree files, recorded absolute, via /tmp, or relative", () => {
+  const root = "/private/tmp/fixture/demo-fix-rail";
+  assert.deepEqual(
+    [
+      ...editedPaths(
+        [
+          turn(`${root}/mods/rail.ts`, "/tmp/fixture/demo-fix-rail/mods/rail-order.ts"),
+          turn("./mods/rail.test.ts", "/private/tmp/fixture/demo/README.md", "../outside.ts"),
+        ],
+        root,
+      ),
+    ].sort(),
+    ["mods/rail-order.ts", "mods/rail.test.ts", "mods/rail.ts"],
+  );
+  assert.equal(editedPaths([turn()], root).size, 0);
+});
 
 test("a permission report names its tool and exact command", () => {
   assert.deepEqual(reportPermission(CLAUDE_PERMISSION), {

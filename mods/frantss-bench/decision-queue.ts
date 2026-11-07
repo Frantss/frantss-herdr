@@ -1,9 +1,26 @@
-// The decision queue's rules, without Herdr calls so tests run them as is: the command a
-// permission report names, the order and wait age of what waits, how many tiles the rail shows,
-// and the message when nothing waits any more.
+// The decision queue's rules, without Herdr calls so tests run them as is: the files an agent's
+// own edits touched, the command a permission report names, the order and wait age of what
+// waits, how many tiles the rail shows, and the message when nothing waits any more.
+import { worktreePath, type ChatTurn } from "./conversation.ts";
 
 export type DecisionKind = "review" | "permission" | "question";
 export const DECISION_KINDS: DecisionKind[] = ["review", "permission", "question"];
+
+// The worktree files an agent's own edit tools touched, from its session's turns, as paths in the
+// worktree at `root`. macOS links /tmp to /private/tmp, so a path recorded either way counts.
+export function editedPaths(turns: ChatTurn[], root: string): Set<string> {
+  const roots = [
+      root,
+      root.startsWith("/private/") ? root.slice("/private".length) : `/private${root}`,
+    ],
+    paths = new Set<string>();
+  for (const turn of turns)
+    for (const path of turn.edited) {
+      const inside = roots.map((each) => worktreePath(path, each)).find(Boolean);
+      if (inside) paths.add(inside);
+    }
+  return paths;
+}
 
 // The tool and command a permission report names: Claude Code's "approve Bash: <command>", omp's
 // "Allow tool: bash Command: <command>" (conversation.ts reportOf reads the report). Another

@@ -3,7 +3,8 @@
 // drawer. Every block derives the same answer from Herdr's live state and the shared view.
 import type { Context } from "gpui-kit";
 import type { AgentInfo, PaneInfo, SpaceInfo } from "herdr";
-import { agents, machines, notify, panes, run, spaces } from "herdr";
+import { agents, machines, notify, panes, run, spaces, terminals } from "herdr";
+import { loadAgentTranscript, type TranscriptSnapshot } from "./agent-transcript.ts";
 import { agentLabel, STATUS_PHRASES } from "./agents.ts";
 import {
   cleanWorkspaces,
@@ -22,6 +23,8 @@ import {
   type WorktreeDiff,
 } from "./data.ts";
 import type { Hunk } from "./code.ts";
+import { chatTurns } from "./conversation.ts";
+import { editedPaths } from "./decision-queue.ts";
 import { lastVisited, shownTab } from "./navigation.ts";
 import { paneName } from "./pane-names.ts";
 import {
@@ -312,12 +315,19 @@ export class Commons {
   }
 }
 
-// What the shown worktree's checkout holds: its uncommitted changes and its recorded turns.
-// Navigation needs only the checkout (`locate`); content blocks also read its changes (`load`).
+// One read per session state, shared by every block's data; the oldest go past this many.
+const sessionReads = new Map<string, Promise<TranscriptSnapshot>>();
+const SESSION_READS = 32;
+
+// What the shown worktree's checkout holds: its uncommitted changes and its recorded turns, and
+// the sessions of its agents whose harness records no turns. Navigation needs only the checkout
+// (`locate`); content blocks also read its changes (`load`).
 export class WorktreeData {
   tracker = new PlaceTracker();
   diff = new Loader<WorktreeDiff>();
   recent = new Loader<RecentChanges>();
+  // By agent terminal address: the session of a stopped agent with no turn recorded here.
+  sessions = new Map<string, Loader<TranscriptSnapshot>>();
   place: Place | null = null;
   // The space `place` was found for.
   space: string | null = null;
@@ -335,7 +345,62 @@ export class WorktreeData {
     const rev = revision(place);
     this.diff.want(`${place.key}|${rev}`, () => worktreeDiff(place, rev), cx);
     this.recent.want(`${place.key}|${rev}`, () => recentChanges(place, rev), cx);
+    this.readSessions(space, place, cx);
     return place;
+  }
+
+  // A stopped agent whose turns aren't recorded here answers for the files its own edit tools
+  // touched, so its session is read again whenever its status changes.
+  readSessions(space: SpaceInfo, place: Place, cx: Context) {
+    if (!this.turns) return;
+    const records = new Map(terminals().map((record) => [record.address, record])),
+      stopped = new Set<string>();
+    for (const agent of agents()) {
+      if (agent.space !== space.id || agent.status === "working" || agent.status === "blocked")
+        continue;
+      if (this.recorded(agent.address)) continue;
+      stopped.add(agent.address);
+      let session = this.sessions.get(agent.address);
+      if (!session) {
+        session = new Loader<TranscriptSnapshot>();
+        this.sessions.set(agent.address, session);
+      }
+      const record = records.get(agent.address),
+        key = JSON.stringify([
+          agent.address,
+          agent.status,
+          agent.seq,
+          place.on,
+          record?.labels?.["frantss.session"] ?? null,
+          record?.labels?.["frantss.session.leaf"] ?? null,
+        ]);
+      session.want(
+        key,
+        () => {
+          let pending = sessionReads.get(key);
+          if (!pending) {
+            pending = loadAgentTranscript(record ?? { address: agent.address, app: agent.app }, {
+              on: place.on,
+            });
+            sessionReads.set(key, pending);
+            if (sessionReads.size > SESSION_READS)
+              sessionReads.delete(sessionReads.keys().next().value);
+          }
+          return pending;
+        },
+        cx,
+      );
+    }
+    for (const address of this.sessions.keys())
+      if (!stopped.has(address)) this.sessions.delete(address);
+  }
+
+  // Whether the agent recorded a turn in this checkout.
+  recorded(address: string) {
+    const place = this.place;
+    return Boolean(
+      place && this.turns?.turns.some((turn) => turnAddress(turn, place.on) === address),
+    );
   }
 
   // Whether this data is that worktree's: read later than it was found (a key, a deferred pass),
@@ -374,9 +439,30 @@ export class WorktreeData {
   }
 }
 
-// What the selected agent waits on, if anything: a question, or changes to review. The changes
-// are the files its recorded turns changed; an agent with no turn recorded here (its harness
-// records none) answers for every uncommitted change in its worktree.
+// The worktree files an agent's session edited, by session (each read is a new snapshot).
+const sessionEdits = new WeakMap<TranscriptSnapshot, Set<string>>();
+
+// The uncommitted changed files an agent answers for: the ones its recorded turns changed, or, for
+// an agent whose harness records no turns here, the ones its own edit tools touched in its session
+// (none when the session can't be read as its own). Null while any of that is still being read.
+export function reviewFiles(data: WorktreeData, agent: AgentInfo): DiffFile[] | null {
+  const diff = data.changes,
+    place = data.place;
+  if (!diff || !place || !data.turns) return null;
+  if (data.recorded(agent.address)) return data.files(agent.address);
+  const session = data.sessions.get(agent.address);
+  if (!session?.value) return session?.error ? [] : null;
+  const snapshot = session.value;
+  if (snapshot.error || snapshot.provenance !== "labelled") return [];
+  let paths = sessionEdits.get(snapshot);
+  if (!paths) {
+    paths = editedPaths(chatTurns(snapshot.items), place.root);
+    sessionEdits.set(snapshot, paths);
+  }
+  return diff.files.filter((file) => paths.has(file.path));
+}
+
+// What the selected agent waits on, if anything: a question, or its changes not yet kept.
 export type Decision =
   | { kind: "question"; agent: AgentInfo }
   | { kind: "review"; agent: AgentInfo; count: number; files: DiffFile[] };
@@ -385,12 +471,11 @@ export function decisionFor(wt: Worktree | null, data: WorktreeData): Decision |
   const agent = wt?.agent;
   if (!agent) return null;
   if (agent.status === "blocked") return { kind: "question", agent };
-  if (agent.status === "working" || !data.serves(wt.space) || !data.changes || !data.turns)
-    return null;
-  const recorded = data.turns.turns.some(
-      (turn) => turnAddress(turn, data.place.on) === agent.address,
-    ),
-    files = data.files(recorded ? agent.address : null),
-    count = files.reduce((sum, file) => sum + file.hunks.length, 0);
+  if (agent.status === "working" || !data.serves(wt.space)) return null;
+  const place = data.place,
+    unkept = (file: DiffFile) =>
+      file.hunks.filter((hunk) => !isKept(keptKey(place, hunk.path, hunk.key))).length,
+    files = (reviewFiles(data, agent) ?? []).filter((file) => unkept(file) > 0),
+    count = files.reduce((sum, file) => sum + unkept(file), 0);
   return count ? { kind: "review", agent, count, files } : null;
 }

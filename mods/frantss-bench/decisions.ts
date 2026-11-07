@@ -31,6 +31,7 @@ import {
   Commons,
   decisionFor,
   projectList,
+  reviewFiles,
   selectAgent,
   worktreeOf,
   WorktreeData,
@@ -167,7 +168,7 @@ class DecisionQueue {
         });
       } else {
         const data = this.data.get(space.id);
-        if (!data.serves(space) || !data.changes || !data.turns) {
+        if (!data.serves(space) || reviewFiles(data, agent) === null) {
           unread.push(agent.address);
           continue;
         }
@@ -808,16 +809,20 @@ export class WaitingPanel {
   render(cx: Context): Element {
     const t = colors(),
       now = Date.now(),
-      { waiting, working } = this.queue.read(cx),
+      { waiting, working, unread } = this.queue.read(cx),
       shown = activeWorktree()?.agent?.address ?? null,
       rows = this.filter ? waiting.filter((item) => item.kind === this.filter) : waiting,
       cursor = this.cursor === null || !rows.length ? null : Math.min(this.cursor, rows.length - 1),
       roomy =
         working.length > 0 && this.room.rows + workingHeight(working.length) <= this.room.body;
     this.rows = rows;
-    const empty = this.filter
-      ? `No ${KINDS[this.filter].label.toLowerCase()} decisions wait on you.`
-      : "Nothing waits on you.";
+    // Until every worktree with a stopped agent has read its changes, a review may still come.
+    const reading = unread.length
+        ? `Reading changes for ${unread.length === 1 ? "1 agent" : `${unread.length} agents`}…`
+        : null,
+      empty = this.filter
+        ? `No ${KINDS[this.filter].label.toLowerCase()} decisions wait on you.`
+        : "Nothing waits on you.";
     const panel = v_flex()
       .id("bench-waiting")
       .track_focus(this.handle)
@@ -885,12 +890,19 @@ export class WaitingPanel {
                   .gap(2)
                   .role("list")
                   .on_size_change((size, cx) => this.measure("rows", size.height, cx))
-                  .when(!rows.length, (el) =>
-                    el.child(div().px(8).py(12).text_size(13).text_color(t.muted).child(empty)),
-                  )
                   .children(
                     rows.map((item, index) =>
                       this.row(item, index, item.address === shown, index === cursor, now),
+                    ),
+                  )
+                  .when(Boolean(reading) || !rows.length, (el) =>
+                    el.child(
+                      div()
+                        .px(8)
+                        .py(12)
+                        .text_size(13)
+                        .text_color(t.muted)
+                        .child(reading ?? empty),
                     ),
                   ),
               ),
