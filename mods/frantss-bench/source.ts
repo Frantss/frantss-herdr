@@ -60,6 +60,16 @@ const characterWidth = () => codeFontSize() * 0.6;
 // A line longer than this is cut for display only.
 const SHOWN_LENGTH = 2000;
 
+// Code fonts such as Geist Mono join symbol runs ("===", "=>", "!=") into ligatures, which the
+// renderer draws over the neighbouring cells, and text runs can't turn font features off. Each
+// symbol of a run of two or more is laid out on its own, so no ligature forms and every character
+// keeps its cell.
+function unligated(text: string): string[] {
+  return text
+    .split(/([^\w\s]{2,})/)
+    .flatMap((piece, index) => (index % 2 ? Array.from(piece) : piece ? [piece] : []));
+}
+
 // Rows draw inside a lazy list, which allows no handlers: note cards are read-only there, and line
 // clicks arrive through the list's on_item_click. An unplaced card holds notes whose line no
 // longer reads as they quoted it. Note cards take the height their wrapped text needs, measured
@@ -143,14 +153,22 @@ export class CodeView {
       const syntax = tokens().syntax;
       if (spans.map((span) => span.text).join("") === text)
         return line.children(
-          spans.map((span) =>
-            div()
-              .text_color((span.color !== undefined && syntax[span.color]) || plain)
-              .child(span.text),
+          spans.flatMap((span) =>
+            unligated(span.text).map((piece) =>
+              div()
+                .text_color((span.color !== undefined && syntax[span.color]) || plain)
+                .child(piece),
+            ),
           ),
         );
     }
-    return line.text_color(plain).child(long ? `${text.slice(0, SHOWN_LENGTH)} …` : text);
+    return line
+      .text_color(plain)
+      .children(
+        unligated(long ? `${text.slice(0, SHOWN_LENGTH)} …` : text).map((piece) =>
+          div().child(piece),
+        ),
+      );
   }
 
   number(text: string, color: Color) {

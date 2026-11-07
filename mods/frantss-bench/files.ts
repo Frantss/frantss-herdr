@@ -495,9 +495,8 @@ export class FilesView {
     const note =
       filter === "changed"
         ? !diff
-          ? data.diff.error
-            ? `Can't read the changes: ${data.diff.error}`
-            : "Reading the changes…"
+          ? // The code panel says why the list is empty.
+            null
           : !files.length
             ? "No uncommitted changes"
             : diff.untrackedLimited
@@ -549,8 +548,10 @@ export class FilesView {
           .child(
             segment(
               "changed",
-              `Changed ${files.length}`,
-              `Changed: every uncommitted change, ${files.length} files`,
+              diff ? `Changed ${files.length}` : "Changed",
+              diff
+                ? `Changed: every uncommitted change, ${files.length} files`
+                : "Changed: every uncommitted change, still being read",
             ),
           ),
       )
@@ -619,6 +620,11 @@ export class FilesView {
   changedCode(wt: Worktree, data: WorktreeData, cx: Context): Element {
     const t = colors(),
       { place, files, hunks, kept, path, selected } = this.state(wt, data);
+    // Until this worktree's changes have been read once, nothing says there are none.
+    if (!data.changes)
+      return emptyState(
+        data.diff.error ? `Can't read the changes: ${data.diff.error}` : "Reading the changes…",
+      );
     if (!path) return emptyState(files.length ? "" : "Nothing to review");
     const file = files.find((each) => each.path === path),
       look = changeLook(file),
