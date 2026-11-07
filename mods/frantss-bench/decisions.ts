@@ -109,7 +109,7 @@ const PANEL_WIDTH = 420;
 const PANEL_REACH = 10_000;
 const POPUP_INSET = 8;
 // How long the pointer rests on the stack before the panel opens.
-const HOVER_MS = 200;
+const HOVER_MS = 500;
 // The "Still working" section: its divider, 8px above its 20px head, 2px under it, 30px rows and
 // 9px below them.
 const workingHeight = (rows: number) => 1 + 8 + 20 + 2 + 30 * rows + 9;
