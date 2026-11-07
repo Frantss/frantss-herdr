@@ -158,25 +158,28 @@ export function tokens() {
 }
 
 // A program's mark on its tile, from the app's program table: a one-color glyph in the program's
-// color, else the program's own picture.
-export function harnessTile(program: Program | null | undefined, size = 20) {
+// color, else the program's own picture. An agent's identity pair, when given, colors the tile.
+export function harnessTile(
+  program: Program | null | undefined,
+  size = 20,
+  identity?: { bg: Color; fg: Color },
+) {
   const t = colors(),
-    mark = size - 8;
+    mark = size - 8,
+    fg = identity?.fg ?? (program?.color as Color) ?? t.muted;
   return h_flex()
     .size(size)
     .flex_none()
     .rounded(5)
     .items_center()
     .justify_center()
-    .bg((program?.tile as Color) ?? t.hover)
+    .bg(identity?.bg ?? (program?.tile as Color) ?? t.hover)
     .child(
       program?.icon
         ? program.tint
-          ? svg(program.icon)
-              .size(mark)
-              .text_color((program.color as Color) ?? t.muted)
+          ? svg(program.icon).size(mark).text_color(fg)
           : image(program.icon).size(mark)
-        : glyph(GLYPHS.agent, mark, t.muted),
+        : glyph(GLYPHS.agent, mark, identity?.fg ?? t.muted),
     );
 }
 

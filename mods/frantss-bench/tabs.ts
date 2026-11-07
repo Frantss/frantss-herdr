@@ -24,6 +24,7 @@ import {
   GLYPHS,
   harnessTile,
   icon,
+  identityColor,
   keyButton,
   NERD,
   stateIcon,
@@ -45,6 +46,7 @@ export class Tabs {
   }
 
   // The design's tab: 32px, 12px sides, the selected one on the selected wash with an accent edge.
+  // Focus turns the edge accent, or text-bright on the selected tab, whose edge is already accent.
   frame(element: Element, selected: boolean, drawer = false) {
     const t = colors();
     return element
@@ -57,7 +59,7 @@ export class Tabs {
       .when(selected, (el) => el.bg(t.selected).border_color(t.accent))
       .when(!selected && drawer, (el) => el.bg(t.hover))
       .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-      .focus((el) => el.border_color(t.accent));
+      .focus((el) => el.border_color(selected ? t.foreground : t.accent));
   }
 
   agentTab(wt: Worktree, agent: AgentInfo): Element {
@@ -71,7 +73,7 @@ export class Tabs {
         h_flex()
           .gap(8)
           .items_center()
-          .child(harnessTile(agent.program))
+          .child(harnessTile(agent.program, 20, identityColor(name)))
           .child(div().text_size(15).text_color(t.foreground).child(name))
           .when(Boolean(status), (el) => el.child(status)),
         () => selectAgent(wt, agent.address),

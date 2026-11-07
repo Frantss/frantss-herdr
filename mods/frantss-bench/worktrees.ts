@@ -1,5 +1,6 @@
 // The worktree tabs over the project panel: the project's name (opens the workspace picker), a
-// tab per open worktree with its branch and most urgent agent status, and New worktree. This bar
+// tab per checkout of the project's repository (an open worktree with its branch and most urgent
+// agent status; a checkout with no space yet opens one when chosen), and New worktree. This bar
 // is always shown, so it also keeps the shown checkout's refresh, routes the bench's commands, and
 // shows and hides the layout's blocks for the selected tab and drawer.
 import type { Context, Element, FocusHandle } from "gpui-kit";
@@ -8,6 +9,7 @@ import { h_flex } from "gpui-base";
 import type { SpaceInfo } from "herdr";
 import {
   agents,
+  exec,
   home,
   layout,
   notify,
@@ -20,11 +22,13 @@ import {
   spaces,
 } from "herdr";
 import { openCleanPicker, workspacePresentation } from "./clean-workspaces.ts";
+import { placeFor } from "./data.ts";
 import { isBenchLayout } from "./look.ts";
 import { neighbour } from "./navigation.ts";
 import { findNode, type LayoutNode } from "./panel.ts";
 import { Refresher } from "./refresh.ts";
-import { spaceFolder } from "./track.ts";
+import { Loader, spaceFolder } from "./track.ts";
+import { parseWorktrees, type Worktree as Checkout } from "./checkouts/worktrees.ts";
 import {
   activeSpace,
   activeWorktree,
@@ -54,8 +58,16 @@ import {
   type Project,
   type Worktree,
 } from "./shell.ts";
-import { focusRequest, rememberSpace, type Place } from "./store.ts";
-import { codeFont, colors, control, glyph, GLYPHS, icon, shortPath, stateIcon } from "./ui.ts";
+import { focusRequest, rememberSpace, revision, type Place } from "./store.ts";
+import {
+  codeFont,
+  colors,
+  control,
+  icon,
+  shortPath,
+  stateIcon,
+  type ControlOptions,
+} from "./ui.ts";
 
 // A new terminal in the worktree's folder, as its own tab.
 export function newTerminal(wt: Worktree, folder: string | null) {
@@ -89,6 +101,42 @@ function newWorktree(space: SpaceInfo, place: Place | null) {
 // A project's open worktrees in Herdr's space order; a space not yet in a project stands alone.
 const worktreesOf = (project: Project | null, space: SpaceInfo | null) =>
   project ? spaces().filter((each) => project.spaceIds.includes(each.id)) : space ? [space] : [];
+
+// A checkout as Git lists it, with its root as the bench resolves folders (`placeFor`), so it
+// compares with an open worktree's checkout even where the listed path is a symlink's.
+type Listed = Checkout & { root: string };
+
+// The repository's checkouts: the main one first, then the linked ones by path.
+async function listCheckouts(place: Place): Promise<Listed[]> {
+  const result = await exec(
+    "git",
+    ["--git-dir", place.common, "worktree", "list", "--porcelain", "-z"],
+    { on: place.on },
+  );
+  if (result.code !== 0)
+    throw new Error(result.stderr.trim() || `git worktree list failed (exit ${result.code})`);
+  const listed = parseWorktrees(result.stdout).sort((a, b) => Number(b.main) - Number(a.main));
+  return Promise.all(
+    listed.map(async (checkout) => ({
+      ...checkout,
+      root:
+        (await placeFor(checkout.path, place.on).catch((): null => null))?.root ?? checkout.path,
+    })),
+  );
+}
+
+// A chosen checkout's new space is waiting to show this long before another press opens one more.
+const OPEN_WAIT_MS = 10_000;
+
+// One tab of the worktree bar: an open worktree or a checkout to open.
+interface WorktreeTab {
+  id: string;
+  label: string;
+  shown: boolean;
+  mark: Element | null;
+  action: () => void;
+  options: ControlOptions;
+}
 
 // The drawer slot's look and the terminal padding in each mode (drawer: bbk9B, full: N2OrP). The
 // terminal padding is Herdr's [horizontal, vertical], unlike a node's CSS-order padding. The
@@ -218,6 +266,10 @@ export class Worktrees {
   // The worktree shown at the last pass and its project's worktrees then, so a closed worktree
   // hands over to a neighbour in its own project.
   drawn: { space: string; worktrees: string[] } | null = null;
+  // The shown repository's checkouts, keyed `[machine, common Git folder]|revision|open spaces`.
+  checkouts = new Loader<Listed[]>();
+  // Checkouts asked to open (by `[machine, root]`) and when, so a second press opens no second space.
+  opening = new Map<string, number>();
 
   constructor(cx: Context) {
     this.handle = cx.focus_handle();
@@ -431,41 +483,115 @@ export class Worktrees {
     }
   }
 
-  worktreeTab(space: SpaceInfo, index: number, count: number): Element {
+  // A worktree tab (design C4KGK): the branch icon, its label and one mark; the shown one on the
+  // panel's chrome, so it joins the panel under it.
+  worktreeTab(tab: WorktreeTab, index: number, count: number): Element {
     const t = colors(),
-      label = space.branch || space.name,
-      status = space.status === "idle" ? null : space.status;
+      tone = tab.shown ? t.foreground : t.muted;
     return control(
-      `bench-worktree-${space.id}`,
+      tab.id,
       h_flex()
         .gap(7)
         .items_center()
-        .child(glyph(GLYPHS.branch, 14, space.active ? t.foreground : t.muted))
+        .child(icon("git-branch", 14, tone))
         .child(
           div()
             .font_family(codeFont())
             .text_size(13)
-            .text_color(space.active ? t.foreground : t.muted)
+            .text_color(tone)
             .max_w(220)
             .truncate()
-            .child(label),
+            .child(tab.label),
         )
-        .when(Boolean(status), (el) => el.child(stateIcon(status, 12))),
-      () => run("space.select", { id: space.id }),
-      {
-        label: `${label}${space.active ? ", shown" : ""}${status ? `, ${status}` : ""}`,
-        tooltip: shortPath(spaceFolder(space), home()) || label,
-      },
+        .when(Boolean(tab.mark), (el) => el.child(tab.mark)),
+      tab.action,
+      tab.options,
     )
       .role("tab")
-      .selected(space.active)
+      .selected(tab.shown)
       .set_position(index + 1, count)
       .h(36)
       .px(14)
       .flex_none()
       .rounded_t(8)
-      .when(space.active, (el) => el.bg(t.chrome))
-      .when(!space.active, (el) => el.hover((s) => s.bg(t.hover)));
+      .when(tab.shown, (el) => el.bg(t.chrome))
+      .when(!tab.shown, (el) => el.hover((s) => s.bg(t.hover)));
+  }
+
+  // An open worktree: its most urgent agent status, else the terminal mark (it is open, nothing in
+  // it waits on you), as the design marks the shown worktree without agents (JYdZ7).
+  spaceTab(space: SpaceInfo): WorktreeTab {
+    const label = space.branch || space.name,
+      status = space.status === "idle" ? null : space.status;
+    return {
+      id: `bench-worktree-${space.id}`,
+      label,
+      shown: space.active,
+      mark: stateIcon(status, 12) ?? icon("square-terminal", 13, colors().muted),
+      action: () => run("space.select", { id: space.id }),
+      options: {
+        label: `${label}${space.active ? ", shown" : ""}${status ? `, ${status}` : ""}`,
+        tooltip: shortPath(spaceFolder(space), home()) || label,
+      },
+    };
+  }
+
+  // A checkout with no open worktree: no mark; choosing it opens it.
+  checkoutTab(checkout: Listed, on: string | null): WorktreeTab {
+    const label = checkout.branch ?? checkout.path.split("/").pop() ?? checkout.path;
+    return {
+      id: `bench-checkout-${checkout.root}`,
+      label,
+      shown: false,
+      mark: null,
+      action: () => this.openCheckout(checkout, on),
+      options: {
+        label: `${label}, not open. Open it`,
+        tooltip: `Open ${shortPath(checkout.path, home())}`,
+      },
+    };
+  }
+
+  // The repository's checkouts with no worktree of this project open in them, listed only once
+  // every open worktree's checkout is known, so none shows twice meanwhile.
+  unopened(place: Place, worktrees: SpaceInfo[], cx: Context): Listed[] {
+    const repo = JSON.stringify([place.on, place.common]);
+    this.checkouts.want(
+      `${repo}|${revision(place)}|${worktrees.map((space) => space.id).join(",")}`,
+      () => listCheckouts(place),
+      cx,
+    );
+    const roots = new Set<string>();
+    for (const space of worktrees) {
+      if (space.id === this.data.space) {
+        roots.add(place.root);
+        continue;
+      }
+      const tracker = this.commons.trackers.get(space.id);
+      if (!tracker || tracker.status === "loading") return [];
+      if (tracker.place) roots.add(tracker.place.root);
+    }
+    return (this.checkouts.for(`${repo}|`) ?? []).filter((checkout) => !roots.has(checkout.root));
+  }
+
+  // Opens a checkout's worktree: a space already in it (one whose workspace is hidden, say), else
+  // a new space there, which Herdr shows. Asked once until it shows or the wait runs out.
+  openCheckout(checkout: Listed, on: string | null) {
+    const existing = spaces().find(
+      (space) =>
+        (space.machine ?? null) === on &&
+        [checkout.path, checkout.root].includes(spaceFolder(space)),
+    );
+    if (existing) {
+      run("space.select", { id: existing.id });
+      return;
+    }
+    const now = Date.now(),
+      key = JSON.stringify([on, checkout.root]);
+    for (const [each, at] of this.opening) if (now - at >= OPEN_WAIT_MS) this.opening.delete(each);
+    if (this.opening.has(key)) return;
+    this.opening.set(key, now);
+    run("space.new", { folder: checkout.path, machine: on ?? "" });
   }
 
   render(cx: Context): Element {
@@ -486,7 +612,13 @@ export class Worktrees {
       place = reviewable ? this.data.load(space, cx) : this.data.locate(space, cx),
       projects = projectList((id) => this.commons.of(id, cx)),
       project = space ? (projects.find((each) => each.spaceIds.includes(space.id)) ?? null) : null,
-      worktrees = worktreesOf(project, space);
+      worktrees = worktreesOf(project, space),
+      tabs = [
+        ...worktrees.map((each) => this.spaceTab(each)),
+        ...(place ? this.unopened(place, worktrees, cx) : []).map((checkout) =>
+          this.checkoutTab(checkout, place.on),
+        ),
+      ];
     this.commons.prune();
     this.refresher.follow(place, cx);
     // Layout commands and shared writes wait until this render is done: `cx.spawn` runs its body
@@ -562,9 +694,7 @@ export class Worktrees {
           .overflow_x_scroll()
           .role("tab_list")
           .accessibility_label("Worktrees")
-          .children(
-            worktrees.map((each, index) => this.worktreeTab(each, index, worktrees.length)),
-          ),
+          .children(tabs.map((tab, index) => this.worktreeTab(tab, index, tabs.length))),
       )
       .child(
         control(
