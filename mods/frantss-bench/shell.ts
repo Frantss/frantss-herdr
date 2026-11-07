@@ -15,6 +15,7 @@ import {
 import {
   agentPaths,
   recentChanges,
+  turnAddress,
   worktreeDiff,
   type DiffFile,
   type RecentChanges,
@@ -373,16 +374,23 @@ export class WorktreeData {
   }
 }
 
-// What the selected agent waits on, if anything: a question, or changes to review.
+// What the selected agent waits on, if anything: a question, or changes to review. The changes
+// are the files its recorded turns changed; an agent with no turn recorded here (its harness
+// records none) answers for every uncommitted change in its worktree.
 export type Decision =
   | { kind: "question"; agent: AgentInfo }
-  | { kind: "review"; agent: AgentInfo; count: number };
+  | { kind: "review"; agent: AgentInfo; count: number; files: DiffFile[] };
 
 export function decisionFor(wt: Worktree | null, data: WorktreeData): Decision | null {
   const agent = wt?.agent;
   if (!agent) return null;
   if (agent.status === "blocked") return { kind: "question", agent };
-  if (agent.status === "working" || !data.serves(wt.space)) return null;
-  const count = data.hunks(agent.address).length;
-  return count ? { kind: "review", agent, count } : null;
+  if (agent.status === "working" || !data.serves(wt.space) || !data.changes || !data.turns)
+    return null;
+  const recorded = data.turns.turns.some(
+      (turn) => turnAddress(turn, data.place.on) === agent.address,
+    ),
+    files = data.files(recorded ? agent.address : null),
+    count = files.reduce((sum, file) => sum + file.hunks.length, 0);
+  return count ? { kind: "review", agent, count, files } : null;
 }
