@@ -2,14 +2,14 @@
 
 ## Coding standards
 
-1. **YAGNI**: Do not build it until it is needed.
+1. **Invest where change is expensive**: Design carefully what is hard to change later: data schemas, public interfaces, persistence formats, and security boundaries. Keep code that is cheap to change minimal. When you foresee a need beyond the task, state it and its cost in your proposal, and build it after approval.
 2. **DIE**: Extract duplicated patterns when a shared implementation simplifies maintenance.
 3. **KISS**: Build the obvious solution first. Optimize when measurements or explicit requirements show a need.
 4. **SOLID**: Check your solutions against the 5 SOLID principles.
 5. **Delete aggressively**: Remove code that you can verify is unused or unnecessary for required behavior. Aim for simplicity.
 6. **The Boy Scout Rule**: Refactor as needed. If the refactor is out of scope, report the opportunity.
 7. **Semantic naming**: Use self-documenting names. Prefer descriptive, unambiguous names over abbreviated names.
-8. When these coding standards conflict, prefer the simplest approach. Justify added complexity in terms of task requirements or project constraints.
+8. When these coding standards conflict, prefer the simplest approach that is correct and well-structured. Justify added complexity in terms of task requirements or project constraints.
 
 ## Communicating
 
